@@ -99,7 +99,8 @@ extern game_t g_game;
 
 /* headless/scripted runs. Script lines: "FRAME key K" (K = a char, 0xNNNN DOS code or a name:
  * Enter Esc BS Space Up Down Left Right Home End PgUp PgDn F1..F10 sF4 sF5 sF6 CtrlQ CtrlP...),
- * "FRAME stick X Y", "FRAME shot FILE.ppm", "FRAME end" (stop: like Ctrl-Q). */
+ * "FRAME stick X Y", "FRAME shot FILE.ppm", "FRAME end" (stop: like Ctrl-Q); test aids: "FRAME place DX DZ HDG"
+ * (park at the start + DX, DZ units), "FRAME launch ID DEF" (object ID fires weapon DEF (hex) at the player). */
 typedef struct {
     const char *script;      /* flight script file (NULL: interactive) */
     int ticks;               /* headless ticks per frame (default 6) */

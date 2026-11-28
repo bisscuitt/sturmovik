@@ -47,4 +47,18 @@ if grep -q "launch def 1386 from 1 .* target 1451" <<<"$log" && grep -q "detonat
 else
     echo "strike_at6 FAIL: $(grep '^wpn' <<<"$log" | head -3)"; fail=1
 fi
+
+# RECON (p-series): the ammo dump next to the runway (object 24) fires 30 AA-8s at the parked player
+# ("launch", a test aid): every one hits (player_take_hit d901), 12 of them damage a system
+awk 'BEGIN { for (i = 0; i < 30; i++) printf "%d launch 24 1302\n", 20 + 40 * i; print "1300 key CtrlQ" }' > "$OUT/hits.txt"
+rm -f "$OUT/t.cfg"
+log=$(SU_WPN_TRACE=1 "$BIN" --data "$ROOT/su25" --screen frontend --headless --cfg "$OUT/t.cfg" --picks "$P" \
+    --keys "Enter,Enter,Enter,Enter,Enter,Enter,Enter,Enter,Enter" --flight "$OUT/hits.txt" --shot "$OUT/hits.ppm" 2>&1)
+h=$(grep -c "player hit" <<<"$log"); d=$(grep -c "player damage system" <<<"$log")
+last=$(grep "player damage system" <<<"$log" | tail -1)
+if [[ $h == 30 && $d == 12 && "$last" == *"system 14 (now 2), hits 24" ]]; then
+    echo "player_hits ok"
+else
+    echo "player_hits FAIL: $h hits, $d damaged, $last"; fail=1
+fi
 exit $fail

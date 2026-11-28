@@ -620,8 +620,7 @@ static void proj_update(proj *p) /* 1068:24d7 */
     int r = collide_segment(old, cur, radius, hp, &co);
     if (lid) collide_set_flags(lid, lflags);
     if (!r) return;
-    int hit = r > 0 ? H_id((u16)r) : -1;
-    if (r > 0 && !hit) return;
+    int hit = r > 0 ? H_id((u16)r) : -1; /* a populated-group box (no mission object): 0, no damage */
     if (hit > 0 && (F(hit) & 0x800)) {
         if (!(p->fl & 1)) roll_hit(hit, p);
         if (p->fl & 2) {
@@ -670,6 +669,7 @@ static void detonate(bool direct, const s32 hit[3], int obj, proj *p)
         if (!dmg) dmg = 1;
         if (obj == H_player()) {
             if (direct && !g_mis.no_score) {
+                if (trace_on()) fprintf(stderr, "wpn: player hit %d\n", dmg);
                 damage_player_hit(g, dmg);
                 if (dmg >= 0x32) {
                     sfx_play(SFX_EXPLOSION);

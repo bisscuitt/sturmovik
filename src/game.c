@@ -38,6 +38,7 @@
 #include "sound.h"
 #include "damage.h"
 #include "weapons.h"
+#include "geom.h"
 
 game_t g_game;
 game_options g_game_opts = {NULL, 6, 6, 200000, NULL, 0};
@@ -149,7 +150,10 @@ static bool load_script(const char *path)
         else if (!strcmp(cmd, "stick") && sscanf(line, "%*d %*s %d %d", &x, &y) == 2) e.sx = x, e.sy = y;
         else if (!strcmp(cmd, "shot")) e.key = -1, e.arg = strdup(arg);
         else if (!strcmp(cmd, "end")) e.key = -2;
-        else if (!strcmp(cmd, "place")) { /* test aid: park the aircraft at start + (dx, dz) units, heading */
+        else if (!strcmp(cmd, "launch")) { /* test aid: object ID launches weapon DEF (hex) at the player */
+            e.key = -4;
+            e.arg = strdup(strstr(line, "launch") + 6);
+        } else if (!strcmp(cmd, "place")) { /* test aid: park the aircraft at start + (dx, dz) units, heading */
             e.key = -3;
             const char *r = strstr(line, "place") + 5;
             e.arg = strdup(r);
@@ -242,6 +246,16 @@ static void poll_input(game_t *g)
             } else if (e->key == -1) {
                 /* shot after this frame is drawn: queue as a pseudo key */
                 if (g_npending < 64) g_pending[g_npending++] = -1 - g_evi;
+            } else if (e->key == -4) {
+                unsigned id = 0, def = 0;
+                sscanf(e->arg, "%u %x", &id, &def);
+                robj *o = id < (unsigned)g->nobjmap ? g->objmap[id] : NULL;
+                if (o) {
+                    int32_t pos[3] = {o->x, o->y + 0x800, o->z}, to[3] = {g->player->x, g->player->y, g->player->z};
+                    int16_t h, p;
+                    geom_heading_pitch(to, pos, &h, &p);
+                    weapons_launch((uint16_t)def, (uint16_t)id, 0, pos, h, p, 1);
+                }
             } else if (e->key == -3) {
                 int dx = 0, dz = 0, h = 0;
                 sscanf(e->arg, "%d %d %d", &dx, &dz, &h);

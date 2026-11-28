@@ -1,6 +1,8 @@
 /* Player damage (damage.h): FUN_1068_d884, player_take_hit 1068:d901, damage_effects_tick dcbf. */
 #include "damage.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "career.h"
@@ -113,6 +115,7 @@ void damage_player_hit(game_t *g, int dmg) /* player_take_hit 1068:d901 */
     if (fl & 0x80) Dm.hits++;
     Dm.cost = (uint16_t)(Dm.cost + geom_muldiv(exe_u8(exe_dsa((uint16_t)(0x3310 + idx))), (int16_t)ds16(0x332e), 0x40));
     g_damage[idx]++;
+    if (getenv("SU_WPN_TRACE")) fprintf(stderr, "wpn: player damage system %d (now %d), hits %d\n", idx, g_damage[idx], Dm.hits);
     switch (idx) { /* jump table 1068:dc00 */
     case 0: case 1: case 2: case 3: case 4: station_hit(g, idx, idx + 6); break;
     case 12: case 13: case 14: case 15: case 16: case 17: station_hit(g, idx, idx - 12); break;
