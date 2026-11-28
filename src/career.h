@@ -47,7 +47,6 @@ typedef struct {
     int16_t damage;            /* DS:e7fe aircraft damage level */
     uint16_t damage_cost;      /* DS:e800 (thousands of rubles) */
     uint8_t ditched;           /* DS:bab4 */
-    uint8_t place[32];         /* DS:e3d0: mission location name ids (template code 5) */
 } career;
 
 extern career g_career;

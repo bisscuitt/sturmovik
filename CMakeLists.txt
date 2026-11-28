@@ -19,6 +19,7 @@ add_executable(sturmovik
     src/rng.c
     src/career.c
     src/frontend.c
+    src/mission.c
     src/platform_sdl.c
 )
 target_compile_options(sturmovik PRIVATE -Wall -Wextra -Wno-unused-parameter)

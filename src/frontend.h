@@ -25,6 +25,8 @@ extern char g_mission_file[16]; /* DS:e5c3 */
 extern int g_mission_variant;
 /* preselect scenario.bin record / briefing variant for direct --screen use (-1 = default/random) */
 void frontend_select_mission(int index, int variant);
+/* force the place name used by briefings (template code 5) */
+void frontend_set_place(const char *name);
 
 /* edit_text_line 2f5e:276c: white field at (x,y) w px wide; returns false on Esc */
 bool edit_text_line(int x, int y, int w, char *s);

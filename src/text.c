@@ -229,9 +229,8 @@ void expand_report_template(int mode)
         case 0x03:
             text_insert("\x13", 1);
             break;
-        case 0x05: { /* place name: 05 nn -> name of mission location DS:e3d0[nn] (1068:789e) */
-            int id = c->place[(uint8_t)g_cur[1] & 31];
-            const char *nm = g_place_fn ? g_place_fn(id) : NULL;
+        case 0x05: { /* place name: 05 nn -> world name DS:e3d0[nn] of mission slot nn (1068:789e) */
+            const char *nm = g_place_fn ? g_place_fn((uint8_t)g_cur[1]) : NULL;
             snprintf(buf, sizeof buf, "%s", nm ? nm : "");
             text_insert(buf, 2);
             break;

@@ -9,6 +9,7 @@
 #include "ealib.h"
 #include "gfx.h"
 #include "input.h"
+#include "mission.h"
 #include "rng.h"
 #include "text.h"
 
@@ -293,12 +294,6 @@ bool roster_screen(void)
     return k != KEY_ESC;
 }
 
-/* ---- TODO stubs ---- */
-bool briefing_screen(void) { return false; }
-bool show_mission_map(bool briefing) { (void)briefing; return false; }
-bool weapons_loadout_screen(void) { return false; }
-bool weapons_loadout_only(void) { return false; }
-int frontend_run(void) { return roster_screen() ? 0 : 1; }
 
 /* ---------------- Pravda (2f5e:1513..17ad) ---------------- */
 
@@ -518,4 +513,363 @@ bool mission_select_screen(void)
     free(g_scen);
     g_scen = NULL;
     return k != KEY_ESC;
+}
+
+/* ---------------- report screens: briefing / debrief (2f5e:00a0, 0126) ---------------- */
+
+static void report_draw_header(bool briefing)
+{
+    const text_window *w = &g_textwin;
+    char *title = strings_bin_get_copy(briefing ? 0x57 : 0x5a);
+    draw_wrapped_text(briefing ? 0x30 : 0xae, title, w->ix, w->iy, w->iw, w->ih);
+    g_text_fg = 4; /* video class != 0 */
+    if (briefing) gfx_text(0x2c, 0xb8, "\x1a\x19 More             \x1d Continue");
+    else gfx_text(0x38, 0x9e, "\x1a\x19 More");
+}
+
+static void apply_loadout(bool reset_station);
+
+/* show_report_screen 2f5e:0126 */
+static bool show_report_screen(char *buf, bool briefing, int x, int y, int w, int h, int mx, int my)
+{
+    text_window_set(x, y, w, h, mx, my, buf);
+    if (!briefing) {
+        ui_screen_reset();
+        gfx_load_screen_pic("enroll");
+        gfx_load_pic("medal", &g_medal);
+        if (g_career.p.rank + 1 < 7 && g_career.promotion_offered) {
+            static char offer[] = "\n\nYou have been offered a promotion.  This will mean greater risks and greater "
+                                  "responsibility.\n\nDo you wish to accept (y or n)?";
+            gfx_fill_rect(0, 0xb2, 0xa4, 0x14, 1, PATTERN_SOLID);
+            text_pages_reset(offer);
+            draw_rank_and_medals(false);
+            report_draw_header(false);
+            int k;
+            input_flush();
+            do k = ui_wait_key();
+            while (k != 'y' && k != 'n');
+            if (k == 'y') {
+                g_career.p.rank++;
+                g_career.p.loadout_custom = 0;
+            } else {
+                g_career.promotion_offered = 0;
+            }
+            g_career.p.promo_points = 0;
+            gfx_load_screen_pic("enroll");
+            ui_screen_reset();
+        }
+    } else {
+        ui_screen_reset();
+        gfx_load_screen_pic("clipB");
+        apply_loadout(true);
+    }
+    expand_report_template(briefing ? 1 : 0);
+    text_pages_reset(buf);
+    if (!briefing) draw_rank_and_medals(false);
+    report_draw_header(briefing);
+    input_flush();
+    int k;
+    for (;;) {
+        k = ui_wait_key();
+        if (k == KEY_ENTER) {
+            if (text_next_page()) {
+                report_draw_header(briefing);
+                k = 0;
+            }
+        } else if (k == 'S' || k == 's') {
+            config_save();
+        } else if (k == KEY_HOME) {
+            while (text_prev_page()) {
+            }
+            report_draw_header(briefing);
+        } else if (k == KEY_END) {
+            while (text_next_page()) {
+            }
+            report_draw_header(briefing);
+        } else if (text_handle_pgup_pgdn(k)) {
+            report_draw_header(briefing);
+        }
+        if (k == KEY_ESC || k == KEY_ENTER) break;
+    }
+    if (!briefing) pic_free(&g_medal);
+    return k != KEY_ESC;
+}
+
+static const char *place_from_mission(int slot) { return (slot >= 0 && slot < 16) ? g_mission.place[slot] : ""; }
+
+static const char *g_place_override;
+static bool g_mission_loaded;
+
+static bool ensure_mission(void)
+{
+    if (g_mission_loaded) return true;
+    if (!g_mission_file[0]) {
+        /* --screen briefing/map/weapons without going through mission select */
+        size_t n;
+        uint8_t *all = ea_load("scenario.bin", &n);
+        if (!all) return false;
+        int idx = g_preselect >= 0 && (size_t)g_preselect < n / SCEN_REC ? g_preselect : 0;
+        g_mission_index = idx;
+        remember_mission(all + idx * SCEN_REC);
+        free(all);
+    }
+    text_set_place_resolver(place_from_mission);
+    pick_weather(); /* normally done by Pravda already (maybe_init_difficulty_flags) */
+    g_mission_loaded = mission_load(g_mission_file, g_career.p.year, g_mission_variant, g_place_override);
+    return g_mission_loaded;
+}
+
+void frontend_set_place(const char *name) { g_place_override = name; }
+
+/* mission_briefing 1068:7494 (text part) */
+bool briefing_screen(void)
+{
+    if (!ensure_mission()) return false;
+    static char buf[TEXT_BUF_SIZE + 16];
+    memset(buf, 0, sizeof buf);
+    memcpy(buf, g_mission.briefing, sizeof g_mission.briefing);
+    return show_report_screen(buf, true, 0x28, 0x23, 0xb0, 0x94, 0, 0);
+}
+
+/* ---------------- campaign map (2f5e:18b9..1ba8) ---------------- */
+
+static picture g_misc; /* DS:2f90 "misc" */
+
+/* world_to_map_xy 2f5e:18b9: the game keeps positions <<8, so (pos>>16) = file units >> 8 */
+static void world_to_map_xy(int32_t x, int32_t z, int *mx, int *my)
+{
+    static const int16_t xoff[3] = {3, 98, 61}; /* DS:2674 */
+    int16_t xs = (int16_t)(x >> 8), zs = (int16_t)(z >> 8);
+    *mx = (int)((int32_t)xs * 0xd3 / 0x407) + xoff[g_career.p.year % 3] - 4;
+    *my = 0xba - (int)((int32_t)zs * 0xb7 / 0x407) - 4;
+}
+
+static void map_draw_legend(void)
+{
+    static const int16_t pos[3][2] = {{236, 86}, {8, 84}, {4, 84}}; /* DS:2668 */
+    int x = pos[g_career.p.year % 3][0], y = pos[g_career.p.year % 3][1];
+    int h = g_mission.nwaypoints * 0xc + 10;
+    gfx_fill_rect(x - 2, y - 0xc, 0x3a, h, 0x0b, PATTERN_SOLID);
+    gfx_rect_outline(x - 2, y - 0xc, 0x3a, h, 1); /* DS:cd2d == 0 -> 1 */
+    gfx_text4x6(x + 0x10, y - 9, "LEGEND");
+    for (int i = 0; i < g_mission.nwaypoints; i++) {
+        int ly = y + i * 0xc;
+        gfx_fill_rect(x, ly, 7, 7, 0, PATTERN_SOLID);
+        gfx_blit(&g_misc, 0x20 + i * 8, 0x20, 8, 7, x, ly);
+        gfx_text4x6(x + 8, ly + 1, g_mission.wp[i].name);
+    }
+}
+
+static void map_draw_waypoint(int n, int32_t x, int32_t z)
+{
+    int mx, my;
+    world_to_map_xy(x, z, &mx, &my);
+    if (n) gfx_fill_rect(mx, my, 7, 7, 0, PATTERN_SOLID);
+    gfx_blit(&g_misc, n * 8 + 0x18, 0x20, 8, 7, mx, my);
+}
+
+bool show_mission_map(bool briefing)
+{
+    if (!ensure_mission()) return false;
+    gfx_load_pic("misc", &g_misc);
+    gfx_reset_clip();
+    g_text_fg = 0;
+    static const char *maps[3] = {"1991_", "1992_", "1993_"}; /* DS:2698 */
+    gfx_load_screen_pic(maps[g_career.p.year % 3]);
+    map_draw_legend();
+    for (int i = 0; i < g_mission.nwaypoints; i++) map_draw_waypoint(i + 1, g_mission.wp[i].x, g_mission.wp[i].z);
+    input_flush();
+    int k;
+    if (briefing) {
+        k = ui_wait_key();
+    } else {
+        /* in flight: blink the player marker (misc 8x7 at (heading/45 deg * 8, 0x35)) every 64 ticks */
+        int mx, my;
+        world_to_map_xy(g_mission.start_x, g_mission.start_z, &mx, &my);
+        static uint8_t under[7 * 32];
+        uint8_t *px = gfx_pixels();
+        int bx = mx & 0xfff0;
+        for (int j = 0; j < 7; j++)
+            for (int i = 0; i < 32; i++)
+                under[j * 32 + i] = (my + j >= 0 && my + j < SCREEN_H && bx + i < SCREEN_W) ? px[(my + j) * SCREEN_W + bx + i] : 0;
+        bool shown = true;
+        do {
+            bool phase = (input_ticks_ms() * 256 / 1000) & 0x40;
+            if (phase != shown) {
+                shown = !shown;
+                if (shown) gfx_blit(&g_misc, 0, 0x35, 8, 7, mx, my);
+                else
+                    for (int j = 0; j < 7; j++)
+                        for (int i = 0; i < 32; i++)
+                            if (my + j >= 0 && my + j < SCREEN_H && bx + i < SCREEN_W) px[(my + j) * SCREEN_W + bx + i] = under[j * 32 + i];
+            }
+            k = input_poll_key();
+        } while (!k);
+    }
+    pic_free(&g_misc);
+    return k != KEY_ESC;
+}
+
+/* ---------------- weapons loadout (2f5e:33a2..385f) ---------------- */
+
+#define NUM_WEAPONS 13
+static picture g_weapons; /* DS:25ee */
+static uint8_t g_stock_left[NUM_WEAPONS]; /* DS:e5a6 */
+int g_fuel_bonus; /* DS:2c82: +500 per empty hardpoint */
+
+/* DS:3172: stock per weapon and rank */
+static const uint8_t weapon_stock[NUM_WEAPONS][7] = {
+    {2, 2, 2, 2, 4, 6, 8}, {2, 2, 2, 2, 0, 0, 0}, {0, 0, 0, 0, 2, 2, 2}, {5, 6, 6, 6, 8, 8, 8},
+    {2, 3, 4, 5, 6, 7, 8}, {0, 0, 0, 2, 4, 6, 8}, {8, 8, 8, 8, 8, 8, 8}, {0, 0, 2, 4, 6, 8, 8},
+    {8, 8, 8, 8, 8, 8, 8}, {0, 2, 4, 6, 8, 8, 8}, {0, 0, 2, 4, 6, 8, 8}, {1, 1, 1, 1, 1, 1, 1},
+    {2, 2, 2, 2, 2, 2, 2},
+};
+/* DS:31ce: hardpoint sprite boxes {x,y}; DS:3206: weapon label positions */
+static const int16_t hp_box[NUM_HARDPOINTS][2] = {{0, 0},     {96, 154}, {200, 154}, {72, 147}, {224, 147}, {48, 140},
+                                                  {248, 140}, {24, 133}, {272, 133}, {0, 127},  {296, 127}};
+static const int16_t hp_label[NUM_HARDPOINTS][2] = {{0, 0},     {94, 102}, {201, 102}, {70, 104}, {225, 104}, {47, 106},
+                                                    {248, 106}, {21, 108}, {274, 108}, {-3, 108}, {298, 108}};
+/* DS:3232: label sprite {sx,sy} per weapon in the weapons pic; DS:3266: label heights */
+static const int16_t weapon_label[NUM_WEAPONS][2] = {{168, 0},  {168, 0},  {168, 0},  {168, 10}, {168, 18}, {168, 28}, {192, 18},
+                                                     {192, 0},  {192, 33}, {192, 18}, {192, 0},  {192, 43}, {168, 42}};
+static const int16_t weapon_label_h[NUM_WEAPONS] = {10, 10, 10, 8, 10, 15, 15, 18, 10, 15, 18, 13, 18};
+/* DS:31f9: hardpoints from left to right (0-delimited) */
+static const uint8_t hp_order[13] = {0, 0, 9, 7, 5, 3, 1, 2, 4, 6, 8, 10, 0};
+
+/* hardpoint_weapon_entry 2f5e:3430: DS:3138[hp] -> 5-byte entries; only "is it the end
+ * marker (0xffff)" matters here. Lists: hp 1..8 take weapons 0..12, hp 9/10 only 0..2. */
+static bool weapon_allowed(int w, int hp)
+{
+    if (w < 0) return false;
+    if (hp >= 9) return w <= 2;
+    return w <= 12;
+}
+
+static void apply_loadout(bool reset_station)
+{
+    /* copies the stores definitions into DS:e1ab.. for the flight model; nothing to show here */
+    (void)reset_station;
+}
+
+static void draw_hardpoint(bool sel, int hp)
+{
+    int w = g_career.p.hardpoints[hp] % NUM_WEAPONS;
+    int left = g_stock_left[w];
+    int sy = 0, idx = w;
+    if (w > 5) {
+        sy = 0x20;
+        idx = w - 6;
+    }
+    g_text_fg = 15;
+    int bx = hp_box[hp][0], by = hp_box[hp][1];
+    gfx_fill_rect(bx, by, 0x18, 0x20, 0, PATTERN_SOLID);
+    gfx_blit(&g_weapons, idx * 0x18, sy, 0x18, 0x20, bx, by);
+    gfx_fill_rect(hp_label[hp][0], hp_label[hp][1], 0x18, 0x12, 0, PATTERN_SOLID);
+    gfx_blit(&g_weapons, weapon_label[w][0], weapon_label[w][1], 0x18, weapon_label_h[w], hp_label[hp][0], hp_label[hp][1]);
+    if (sel) {
+        int stock = weapon_stock[w][g_career.p.rank % 7];
+        char t[24];
+        gfx_rect_outline(bx, by, 0x18, 0x20, 0x0e);
+        gfx_fill_rect(0x90, 0xa0, 0x30, 0x18, 0, PATTERN_SOLID);
+        snprintf(t, sizeof t, "%d mounted", stock - left);
+        gfx_text(0x90, 0xa0, t);
+        snprintf(t, sizeof t, "%d in stock", left);
+        gfx_text(0x90, 0xac, t);
+    }
+}
+
+static bool hardpoint_swap_weapon(int hp, int w)
+{
+    if (!g_stock_left[w]) return false;
+    g_stock_left[w]--;
+    g_stock_left[g_career.p.hardpoints[hp] % NUM_WEAPONS]++;
+    g_career.p.hardpoints[hp] = (uint8_t)w;
+    draw_hardpoint(true, hp);
+    return true;
+}
+
+bool weapons_loadout_only(void)
+{
+    pilot *p = &g_career.p;
+    ui_screen_reset();
+    gfx_load_screen_pic("load");
+    gfx_load_pic("weapons", &g_weapons);
+    init_default_loadout();
+    for (int w = 0; w < NUM_WEAPONS; w++) g_stock_left[w] = weapon_stock[w][p->rank % 7];
+    for (int hp = 1; hp < NUM_HARDPOINTS; hp++) {
+        g_stock_left[p->hardpoints[hp] % NUM_WEAPONS]--;
+        draw_hardpoint(hp == 1, hp);
+    }
+    g_text_fg = 0x0c; /* DS:cd2d == 0 */
+    gfx_text(0x8e, 0xbb, "\x1d Accept");
+    gfx_text(4, 0xbb, "\x1b\x1c Weapon");
+    gfx_text(0xfa, 0xbb, "\x1e\x1f Hardpoint");
+    input_flush();
+    int hp = 1, pos = 5, k;
+    do {
+        k = ui_wait_key();
+        if (k == KEY_UP || k == '-' || k == '_' || k == KEY_KPMINUS) {
+            for (int w = p->hardpoints[hp] - 1; w >= 0; w--)
+                if (hardpoint_swap_weapon(hp, w)) break;
+        } else if (k == '+' || k == '=' || k == KEY_KPPLUS || k == KEY_DOWN) {
+            for (int w = p->hardpoints[hp] + 1; weapon_allowed(w, hp); w++)
+                if (hardpoint_swap_weapon(hp, w)) break;
+        } else if (k == KEY_LEFT) {
+            if (hp_order[pos]) {
+                draw_hardpoint(false, hp);
+                pos--;
+                hp = hp_order[pos + 1];
+                draw_hardpoint(true, hp);
+            }
+        } else if (k == KEY_RIGHT) {
+            if (hp_order[pos + 2]) {
+                draw_hardpoint(false, hp);
+                pos++;
+                hp = hp_order[pos + 1];
+                draw_hardpoint(true, hp);
+            }
+        }
+    } while (k != KEY_ESC && k != KEY_ENTER);
+    pic_free(&g_weapons);
+    apply_loadout(true);
+    g_fuel_bonus = 0;
+    for (int i = 1; i < NUM_HARDPOINTS; i++)
+        if (p->hardpoints[i] == 12) g_fuel_bonus += 500;
+    p->loadout_custom = 1;
+    config_save();
+    return k != KEY_ESC;
+}
+
+/* weapons_loadout_screen 2f5e:3616: map preview first */
+bool weapons_loadout_screen(void)
+{
+    if (!show_mission_map(true)) return false;
+    return weapons_loadout_only();
+}
+
+/* ---------------- the front-end chain (game_main 1068:0006, front half) ---------------- */
+
+int frontend_run(void)
+{
+    for (;;) {
+        if (!g_career.p.active && !roster_screen()) return 1;
+        if (!g_career.p.active) continue;
+        if (!pravda_screen()) {
+            /* Esc on Pravda goes back to the roster */
+            g_career.p.active = g_career.p.active; /* keep pilot; original re-enters roster */
+            if (!roster_screen()) return 1;
+            continue;
+        }
+        for (;;) {
+            if (!mission_select_screen()) break;
+            g_mission_loaded = false;
+            g_mission_variant = -1;
+            if (!briefing_screen()) continue;
+            if (!weapons_loadout_screen()) continue;
+            /* the next stage (mission_init + flight) is not ported yet */
+            fprintf(stderr, "frontend: mission '%s' (%s, variant %d) ready to fly\n", g_mission_title,
+                    g_mission_file, g_mission.variant);
+            return 0;
+        }
+    }
 }

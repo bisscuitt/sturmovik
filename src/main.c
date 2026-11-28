@@ -19,7 +19,7 @@ static void usage(void)
     fprintf(stderr,
             "usage: sturmovik [--data DIR] [--headless] [--shot OUT.ppm] [--pic NAME.PIC] [--seed N]\n"
             "                 [--screen protect|roster|pravda|missions|briefing|map|weapons|frontend]\n"
-            "                 [--keys K1,K2,...] [--picks N,N,...] [--cfg FILE] [--mission N] [--variant N]\n"
+            "                 [--keys K1,K2,...] [--picks N,N,...] [--cfg FILE] [--mission N] [--variant N] [--place NAME]\n"
             "  --keys   scripted key presses (headless); the frame shown when they run out is saved\n"
             "           to --shot. Tokens: a char, \"text\", Enter Esc BS Up Down Left Right PgUp PgDn\n"
             "           Home End KpMinus KpPlus Comma, *N = repeat previous N times\n"
@@ -30,7 +30,7 @@ static void usage(void)
 int main(int argc, char **argv)
 {
     const char *data = "su25", *shot = NULL, *picname = "LOAD2.PIC", *screen = NULL;
-    const char *keys = NULL, *picks = NULL, *cfg = NULL;
+    const char *keys = NULL, *picks = NULL, *cfg = NULL, *place = NULL;
     int mission = -1, variant = -1;
     unsigned seed = 1;
     bool headless = false;
@@ -44,6 +44,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--keys") && i + 1 < argc) keys = argv[++i];
         else if (!strcmp(argv[i], "--picks") && i + 1 < argc) picks = argv[++i];
         else if (!strcmp(argv[i], "--cfg") && i + 1 < argc) cfg = argv[++i];
+        else if (!strcmp(argv[i], "--place") && i + 1 < argc) place = argv[++i];
         else if (!strcmp(argv[i], "--mission") && i + 1 < argc) mission = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--variant") && i + 1 < argc) variant = atoi(argv[++i]);
         else { usage(); return 2; }
@@ -71,6 +72,7 @@ int main(int argc, char **argv)
             input_init(&g_fb, interactive, keys, shot);
             if (!frontend_init(&g_fb)) return 1;
             frontend_select_mission(mission, variant);
+            frontend_set_place(place);
             if (!strcmp(screen, "roster")) ok = roster_screen();
             else if (!strcmp(screen, "pravda")) ok = pravda_screen();
             else if (!strcmp(screen, "missions")) ok = mission_select_screen();
