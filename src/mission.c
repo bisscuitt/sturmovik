@@ -13,6 +13,7 @@
 mission_state g_mis;
 mission_stores g_stores;
 int g_mission_force_variant = -1;
+int g_mission_raw_override = -1;
 
 /* ---------------- EXE tables ---------------- */
 
@@ -728,6 +729,7 @@ mission_debrief_plan mission_debrief_begin(char dst[OVL_TEXT_SIZE])
     }
     int16_t raw;
     mission_run_debrief(dst, &raw);
+    if (g_mission_raw_override >= 0) raw = (int16_t)g_mission_raw_override;
     plan.success = mission_score(raw);
     if (!g_mis.no_score) {
         if (plan.success) plan.pic1 = g_mis.debrief_flag ? "square" : "brag";

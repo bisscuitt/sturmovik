@@ -31,6 +31,68 @@ static void print_text(const char *t)
     putchar('\n');
 }
 
+/* hooks "k<index>" (entry 1), "e<code>" (entry 2), optional "*n" repeat, comma separated */
+static bool apply_hooks(overlay *o, const char *hooks)
+{
+    for (const char *h = hooks; h && *h;) {
+        char kind = *h++;
+        char *e;
+        long v = strtol(h, &e, 0), rep = 1;
+        h = e;
+        if (*h == '*') rep = strtol(h + 1, &e, 0), h = e;
+        for (long i = 0; i < rep; i++) {
+            bool ok = kind == 'k' ? overlay_kill(o, (int)v) : kind == 'e' ? overlay_event(o, (int)v) : false;
+            if (!ok) return false;
+        }
+        if (*h == ',') h++;
+        else if (*h) {
+            fprintf(stderr, "bad hooks near '%s'\n", h);
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Debrief scores derived by hand from the disassembly of entries 1..3 (docs/formats/missions.md):
+ * RECON: success iff >= 8 events 0x45 (photo passes) and target 0 (the building) not destroyed;
+ * TANKS: entry 1 counts any slot kill, 4 -> 1000, 1..3 -> 500, 0 -> 0;
+ * ESCORT: entry 2 code 0 sets cs:0009 (pickup done), a kill clears cs:0008 (alive). */
+static const struct {
+    const char *file;
+    int variant;
+    const char *hooks;
+    int score;
+} k_expect[] = {
+    {"recon.s", 0, "", 0},          {"recon.s", 0, "e69*7", 0},      {"recon.s", 0, "e69*8", 1000},
+    {"recon.s", 1, "e69*9", 1000},  {"recon.s", 2, "e69*8,k0", 0},   {"recon.s", 2, "e68*8", 0},
+    {"tanks.s", 0, "", 0},          {"tanks.s", 0, "k1", 500},       {"tanks.s", 1, "k0,k1,k2", 500},
+    {"tanks.s", 1, "k0*4", 1000},   {"escort.s", 0, "", 0},          {"escort.s", 0, "e0", 1000},
+    {"escort.s", 0, "e0,k0", 0},    {"escort.s", 0, "e1", 0},
+};
+
+static int expectations(void)
+{
+    int bad = 0;
+    for (size_t i = 0; i < sizeof k_expect / sizeof k_expect[0]; i++) {
+        wfile w;
+        if (wfile_load(k_expect[i].file, &w) != 0 || !w.blob) return 1;
+        overlay *o = overlay_create(w.blob, (size_t)w.blob_len);
+        static const uint16_t slots[5] = {0x100, 0, 0, 0, 0};
+        static const uint8_t names[5] = {0, 0, 0, 0, 0};
+        char buf[OVL_TEXT_SIZE];
+        int16_t sc = -1;
+        bool ok = o && overlay_briefing(o, buf, slots, names, k_expect[i].variant, 0, 0) &&
+                  apply_hooks(o, k_expect[i].hooks) && overlay_debrief(o, buf, 3, 0, &sc);
+        bool pass = ok && sc == k_expect[i].score;
+        printf("expect %-9s variant %d hooks %-10s -> %5d (want %d) %s\n", k_expect[i].file, k_expect[i].variant,
+               k_expect[i].hooks[0] ? k_expect[i].hooks : "-", sc, k_expect[i].score, pass ? "ok" : "FAIL");
+        bad += !pass;
+        overlay_destroy(o);
+        wfile_free(&w);
+    }
+    return bad;
+}
+
 static int overlay_test(const char *data, bool verbose)
 {
     size_t n;
@@ -60,6 +122,15 @@ static int overlay_test(const char *data, bool verbose)
                 overlay *o = overlay_create(w.blob, (size_t)w.blob_len);
                 ok = o && overlay_briefing(o, buf, slots, names, v, 0x1234, y);
                 runs++;
+                if (ok && y == 0 && getenv("SU_BRIEF_DIR")) {
+                    char fn[256];
+                    snprintf(fn, sizeof fn, "%s/%s.%d", getenv("SU_BRIEF_DIR"), file, v);
+                    FILE *f = fopen(fn, "wb");
+                    if (f) {
+                        fwrite(buf, 1, strnlen(buf, OVL_TEXT_SIZE), f);
+                        fclose(f);
+                    }
+                }
                 if (ok && verbose && y == 0) {
                     buf[OVL_TEXT_SIZE] = 0;
                     printf("== %s briefing variant %d\n", file, v);
@@ -109,6 +180,7 @@ static int overlay_test(const char *data, bool verbose)
         if (cnt[i]) printf(" %02x", i);
     printf("\n");
     (void)data;
+    bad += expectations();
     return bad ? 1 : 0;
 }
 
@@ -156,22 +228,11 @@ int missiontool_main(int argc, char **argv)
  * preset decides where the player is and how (evaluate_mission_end 2f5e:0b48 then decides the
  * landing result). After the report the game returns to mission select, or to the roster when
  * the pilot died. */
-bool missiontool_debrief(const char *end, const char *hooks, int fate, const char *dpicks)
+bool missiontool_debrief(const char *end, const char *hooks, int fate, const char *dpicks, int raw)
 {
+    g_mission_raw_override = raw;
     if (!frontend_load_mission()) return false;
-    for (const char *h = hooks; h && *h;) {
-        char kind = *h++;
-        char *e;
-        long v = strtol(h, &e, 0), rep = 1;
-        h = e;
-        if (*h == '*') rep = strtol(h + 1, &e, 0), h = e;
-        for (long i = 0; i < rep; i++) {
-            if (kind == 'k' && g_mis.code) overlay_kill(g_mis.code, (int)v);
-            else if (kind == 'e') mission_notify_event((int)v);
-        }
-        if (*h == ',') h++;
-        else if (*h) { fprintf(stderr, "bad --hooks near '%s'\n", h); return false; }
-    }
+    if (hooks && (!g_mis.code || !apply_hooks(g_mis.code, hooks))) return false;
     career *c = &g_career;
     mission_end_input in = {g_mis.obj[0].x, g_mis.obj[0].z, 1, false, 0x7fff, 0x7fff};
     c->fate = 0;

@@ -2,7 +2,8 @@
  *
  * load_scenario_file 1068:81d2 copies the blob to offset 0 of a fresh far segment (far pointer
  * DS:0e80). It starts with u16 entry[4] (briefing, kill, event, debrief), cs:0008 holds the
- * caller's DS and cs:000a.. the mission's state bytes. The entries are MS C cdecl far functions
+ * caller's DS (cs:000a in ESCORT/IL86, cs:000b in AWAC/PILOTS) and the rest of the first bytes
+ * the mission's state. The entries are MS C cdecl far functions
  * that only touch their own segment and the caller's buffers, so a small 8086 interpreter with a
  * fake memory runs them exactly as the original does:
  *
@@ -39,7 +40,8 @@ bool overlay_event(overlay *o, int code);
  * score in AX (the EXE sign-extends it for score_mission). */
 bool overlay_debrief(overlay *o, char dst[OVL_TEXT_SIZE], int landing, int year, int16_t *score);
 
-/* the mission state bytes cs:000a.. (for tests and the debugger) */
+/* the blob from cs:0008 on: the state bytes and the saved-DS word (at cs:0008 in most missions,
+ * cs:000a in ESCORT/IL86, cs:000b in AWAC/PILOTS) */
 const uint8_t *overlay_state(const overlay *o, size_t *len);
 
 /* instruction statistics over all runs: opcode byte -> count (for the coverage check) */

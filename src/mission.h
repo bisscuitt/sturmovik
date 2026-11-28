@@ -128,6 +128,8 @@ bool mission_init(const char *file, int year, int tier, uint16_t ticks);
 /* the same without the rand16/srand16 reseed and the weather pick (the caller seeded rng.c);
  * file may be NULL for the world alone. Used by the 3D viewer. */
 bool mission_load(const char *file, int year, int tier);
+/* test hook: if >= 0, replaces the raw score returned by overlay entry 3 */
+extern int g_mission_raw_override;
 /* force the 0x84 variant (-1 = random as the game does; the random call is still made) */
 extern int g_mission_force_variant;
 void mission_free(void);

@@ -617,8 +617,8 @@ void overlay_destroy(overlay *o) { free(o); }
 
 const uint8_t *overlay_state(const overlay *o, size_t *len)
 {
-    if (len) *len = o->len > 10 ? o->len - 10 : 0;
-    return o->blob + 10;
+    if (len) *len = o->len > 8 ? o->len - 8 : 0;
+    return o->blob + 8;
 }
 
 /* far call entry k with the given cdecl word arguments (left to right) */

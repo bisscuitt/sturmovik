@@ -15,7 +15,7 @@
 #include "view.h"
 
 int missiontool_main(int argc, char **argv); /* missiontool.c */
-bool missiontool_debrief(const char *end, const char *hooks, int fate, const char *dpicks);
+bool missiontool_debrief(const char *end, const char *hooks, int fate, const char *dpicks, int raw);
 
 static framebuffer g_fb;
 
@@ -33,7 +33,8 @@ static void usage(void)
             "  --screen debrief: load the mission (--mission N, --picks), run --hooks, end the flight as\n"
             "           --end ctrlq|eject|chute|home|crash [--fate N], then the debrief chain;\n"
             "           --hooks k0,e69*8 = kill of slot 0 / mission event 0x45 x8; --debrief-picks re-scripts\n"
-            "           the RNG just before the debrief\n"
+            "           the RNG just before the debrief; --raw-score N replaces entry 3\'s result (like\n"
+            "           the test EXE build/re/SU25_SCORE10K.EXE does with 10000)\n"
             "       sturmovik --overlay-test | --mission-dump FILE.S   mission runtime checks (missiontool.c)\n"
             "       sturmovik --view [--help]   3D world viewer (see view.c)\n");
 }
@@ -43,7 +44,7 @@ int main(int argc, char **argv)
     const char *data = "su25", *shot = NULL, *picname = "LOAD2.PIC", *screen = NULL;
     const char *keys = NULL, *picks = NULL, *cfg = NULL, *place = NULL;
     const char *end = "ctrlq", *hooks = NULL, *dpicks = NULL;
-    int fate = -1;
+    int fate = -1, raw = -1;
     int mission = -1, variant = -1;
     unsigned seed = 1;
     bool headless = false;
@@ -67,6 +68,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--end") && i + 1 < argc) end = argv[++i];
         else if (!strcmp(argv[i], "--hooks") && i + 1 < argc) hooks = argv[++i];
         else if (!strcmp(argv[i], "--fate") && i + 1 < argc) fate = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--raw-score") && i + 1 < argc) raw = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--debrief-picks") && i + 1 < argc) dpicks = argv[++i];
         else { usage(); return 2; }
     }
@@ -103,7 +105,7 @@ int main(int argc, char **argv)
             else if (!strcmp(screen, "map")) ok = show_mission_map(true);
             else if (!strcmp(screen, "weapons")) ok = weapons_loadout_only();
             else if (!strcmp(screen, "frontend")) ok = frontend_run() == 0;
-            else if (!strcmp(screen, "debrief")) ok = missiontool_debrief(end, hooks, fate, dpicks);
+            else if (!strcmp(screen, "debrief")) ok = missiontool_debrief(end, hooks, fate, dpicks, raw);
             else { usage(); return 2; }
             /* headless runs whose key script ended before the screen returned exit inside
              * input_wait_key after writing the shot; here the screen returned normally */
