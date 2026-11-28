@@ -174,6 +174,7 @@ static int g_keyq[KEYQ], g_keyq_n; /* key_queue_push 1068:dc88 / key_queue_pop d
 static int g_pending[64], g_npending;
 static bool g_quit;                 /* window closed */
 static bool g_script_end;
+static bool g_trace;                /* SU_GAME_TRACE: per-25-frame flight trace on stderr */
 
 static void key_queue_push(int k)
 {
@@ -1050,6 +1051,7 @@ static void game_setup(game_t *g, framebuffer *fb)
 
 bool game_run(framebuffer *fb)
 {
+    g_trace = getenv("SU_GAME_TRACE") != NULL;
     game_t *g = &g_game;
     g_ms0 = plat_ticks_ms();
     g_fake_ticks = 0x1000;
@@ -1109,6 +1111,11 @@ bool game_run(framebuffer *fb)
             break;
         }
         player_update(g);
+        if (g_trace && g->frame % 25 == 0)
+            fprintf(stderr, "trace: f %u t %u.%02u st %d dead %d y %d kts %d pitch %d roll %d hdg %d thr %d end %d\n", g->frame,
+                    g->clock_sec, (unsigned)(g->clock & 0xff) * 100 / 256, fm_status(&g->fm), g->player_dead,
+                    (int)(fm_y(&g->fm) >> 8), fm_speed_kts(&g->fm), fm_pitch(&g->fm), fm_roll(&g->fm), fm_heading(&g->fm),
+                    (int)(fm_throttle(&g->fm) >> 8), g->mission_end == 0xffff ? -1 : g->mission_end);
         /* player shadow DS:0120 = x, 0, z, heading */
         g->shadow->x = g->player->x;
         g->shadow->y = 0;
