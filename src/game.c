@@ -237,6 +237,8 @@ static int next_key(void)
     return k;
 }
 
+static void write_shot(game_t *g, const char *path);
+
 /* blocking key for Ctrl-P pause (kbd_get_key 2cc5:007c) */
 static int wait_key(game_t *g)
 {
@@ -246,6 +248,10 @@ static int wait_key(game_t *g)
             g->frame++;
             poll_input(g);
             int k = next_key();
+            while (k < 0) { /* a shot while waiting (menu, pause): the frame as it is */
+                write_shot(g, g_ev[-1 - k].arg);
+                k = next_key();
+            }
             if (k > 0 || g_script_end || g_evi >= g_nev) return k;
         }
     }
@@ -776,6 +782,43 @@ static void eject_update(game_t *g) /* 1068:e1b2 */
 static void zoom_in(game_t *g) { if (g->zoom < 12) g->zoom++; }  /* 1068:c16f */
 static void zoom_out(game_t *g) { if (g->zoom > 6) g->zoom--; }  /* 1068:c17b */
 
+int game_wait_key(game_t *g) { return wait_key(g); }
+void game_set_view(game_t *g, int mode) { set_view_mode(g, mode); }
+void game_key_push(int key) { key_queue_push(key); }
+void game_zoom(game_t *g, int dir)
+{
+    if (dir > 0) zoom_in(g);
+    else zoom_out(g);
+}
+
+/* weapon_select_prev/next 1068:3358/339a: the next station with a weapon and rounds left */
+static void weapon_select(int dir)
+{
+    mission_stores *st = &g_stores;
+    if (st->count <= 0) return;
+    int i = st->station;
+    do {
+        i += dir;
+        if (i < 0) i = st->count - 1;
+        if (i >= st->count) i = 0;
+    } while ((!st->def[i] || !st->rounds[i]) && i != st->station);
+    st->station = i;
+    st->cur_def = st->def[i]; /* weapon_select_update 1068:334a */
+}
+
+/* waypoint_reached_check 1068:771a: every 3 s, DS:0e86 = player within 0x7d000 raw (XZ
+ * Manhattan, 2000 units) of the current waypoint */
+static void waypoint_reached_check(game_t *g)
+{
+    if ((int)(g->waypoint_check + 3) > (int)g->clock_sec) return;
+    g->waypoint_check = g->clock_sec;
+    int w = g_mis.cur_waypoint;
+    if (w < 0 || w >= MIS_WAYPOINTS) return;
+    int32_t dx = g->player->x - g_mis.wp[w][0], dz = g->player->z - g_mis.wp[w][2];
+    uint32_t d = (uint32_t)(dx < 0 ? -dx : dx) + (uint32_t)(dz < 0 ? -dz : dz);
+    g->waypoint_reached = d < 0x7d001;
+}
+
 /* returns false to leave the loop now (Ctrl-Q) */
 static bool handle_key(game_t *g, int k)
 {
@@ -831,21 +874,19 @@ static bool handle_key(game_t *g, int k)
         return true;
     case 'H': hud_color_prev(); return true;
     case 'h': hud_color_next(); return true;
-    case 'Q': case 'q': /* weapon_select_prev 1068:3358 */
-        if (g_stores.station > 0) g_stores.station--;
-        return true;
-    case 'W': case 'w': /* weapon_select_next 1068:339a */
-        if (g_stores.station + 1 < g_stores.count) g_stores.station++;
-        return true;
+    case 'Q': case 'q': weapon_select(-1); return true; /* weapon_select_prev 1068:3358 */
+    case 'W': case 'w': weapon_select(1); return true;  /* weapon_select_next 1068:339a */
     case 'T': case 't': g->time_accel = (uint8_t)(1 - g->time_accel); return true;
     case 'Z': /* waypoint_prev 1068:7707 */
         if (g->ejected) return true;
-        if (g_mis.cur_waypoint > 0) g_mis.cur_waypoint--;
+        if (--g_mis.cur_waypoint < 0) g_mis.cur_waypoint = g_mis.nwaypoints - 1;
+        g->waypoint_reached = false;
         sfx_play(0x3b2);
         return true;
     case 'z': /* waypoint_next 1068:76ee */
         if (g->ejected) return true;
-        if (g_mis.cur_waypoint + 1 < g_mis.nwaypoints) g_mis.cur_waypoint++;
+        if (++g_mis.cur_waypoint >= g_mis.nwaypoints) g_mis.cur_waypoint = 0;
+        g->waypoint_reached = false;
         sfx_play(0x3b2);
         return true;
     case 'C': eject(g); return true;
@@ -1049,8 +1090,10 @@ bool game_run(framebuffer *fb)
         g->shadow->y = 0;
         g->shadow->z = g->player->z;
         g->shadow->yaw = g->player->yaw;
-        /* ai_scheduler_tick, damage_effects_tick, player_detection_update, waypoint_reached_check,
-         * enemy_intercept_dispatch, blink lights: AI/weapons stage */
+        /* ai_scheduler_tick, damage_effects_tick, maybe_update_player_signature,
+         * player_detection_update: AI/weapons stage */
+        waypoint_reached_check(g);
+        /* enemy_intercept_dispatch, blink lights: AI stage */
         if (g->target_prev == 0 && (g->view_mode == VIEW_TO_TARGET || g->view_mode == VIEW_FROM_TARGET || g->view_mode == VIEW_TARGET))
             set_view_mode(g, VIEW_COCKPIT);
         draw_frame(g);

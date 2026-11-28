@@ -74,6 +74,9 @@ typedef struct {
     uint16_t target;         /* DS:0118 locked target (mission object id, 0 = none) */
     uint16_t target_prev;    /* DS:011a */
     bool target_cycle_req, target_cycle_alt; /* DS:0115 / 0116 */
+    /* --- navigation (current waypoint DS:e447 = g_mis.cur_waypoint) --- */
+    bool waypoint_reached;   /* DS:0e86 (waypoint_reached_check 1068:771a, every 3 s) */
+    uint16_t waypoint_check; /* DS:e449: clock_sec of the last check */
     /* --- countermeasures / jammers (weapons stage) --- */
     uint8_t jammer_a, jammer_b;   /* DS:e5f9 / e5fa */
     /* (fate DS:e3a3, score_disabled DS:d95a, mission_score DS:e60b... live in g_career) */
@@ -115,6 +118,13 @@ bool game_run(framebuffer *fb);
  * 0x3b2 sfx_18 click, 0x30a/0x341 sfx_6 long/short (gear/airbrake)...). The sound module
  * provides it; game.c has a weak no-op fallback. */
 void sfx_play(int id);
+
+/* for the menu (menu.c): blocking key (headless: the next scripted key), view change
+ * (set_view_mode 1068:1593), key queue (1068:dc88), zoom (+1 in, -1 out) */
+int game_wait_key(game_t *g);
+void game_set_view(game_t *g, int mode);
+void game_key_push(int key);
+void game_zoom(game_t *g, int dir);
 
 /* HUD messages (hud_message_4s / _n): text shown in the HUD message line for `seconds`. */
 void game_message(const char *text, int seconds);
