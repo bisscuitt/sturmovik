@@ -14,5 +14,7 @@ unsigned rng_bits(int n);
 unsigned rng_random(unsigned n);
 /* comma separated values; consumed in call order before falling back to the LFSR */
 void rng_script(const char *list);
+/* number of rng_bits/rng_random calls so far (debugging --picks scripts) */
+unsigned long rng_calls(void);
 
 #endif

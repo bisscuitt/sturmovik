@@ -6,6 +6,8 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "rng.h"
+
 career g_career;
 const uint8_t g_rank_tier[7] = {0, 0, 1, 1, 2, 3, 4};
 
@@ -53,6 +55,16 @@ void init_default_loadout(void)
         memcpy(g_career.p.hardpoints, default_loadouts[g_career.p.rank % 7], NUM_HARDPOINTS);
         g_career.p.loadout_custom = 0;
     }
+}
+
+void career_pick_weather(void)
+{
+    static const uint8_t tbl[5] = {3, 4, 5, 6, 7};
+    if (!g_career.weather_pending) return;
+    unsigned r = rng_bits(3);
+    g_career.weather = 0;
+    while (g_career.weather < 5 && tbl[g_career.weather] < r) g_career.weather++;
+    g_career.weather_pending = 0;
 }
 
 void pilot_clear_current(void)

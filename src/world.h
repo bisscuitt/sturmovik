@@ -29,6 +29,7 @@ typedef struct {
 } wrec;
 
 typedef struct {
+    char name[16];
     uint8_t *data;
     int nloc, nrec, nnames;
     wloc *loc;
@@ -63,9 +64,11 @@ typedef struct {
     int32_t landing[3];
 } wscene;
 
-/* Build a scene from a world file (*.w) and optionally a mission (*.S).
+/* Build a scene from a world file (*.w) and optionally a mission (*.S) with the mission loader
+ * (mission_load in mission.c, a port of load_scenario_file 1068:81d2; the world argument only
+ * selects nothing more than the year does).
  * variant: mission variant (0x84), tier: difficulty tier DS:e667, year: campaign year 0..2,
- * seed: RNG seed for random locations and the 0x85 location population. */
+ * seed: rng.c seed for random locations and the 0x85 location population. */
 int wscene_build(wscene *sc, wfile *world, wfile *mission, int variant, int tier, int year, unsigned seed);
 void wscene_free(wscene *sc);
 
