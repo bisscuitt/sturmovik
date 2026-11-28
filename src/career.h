@@ -47,6 +47,10 @@ typedef struct {
     int16_t damage;            /* DS:e7fe aircraft damage level */
     uint16_t damage_cost;      /* DS:e800 (thousands of rubles) */
     uint8_t ditched;           /* DS:bab4 */
+    int16_t kills[2];          /* DS:e619 / DS:e61b kill counters (projectile_detonate) */
+    uint8_t superior;          /* DS:e7fd superior performance */
+    uint8_t easy_landings_used;/* DS:d959 score * 2/3 */
+    uint8_t score_disabled;    /* DS:d95a score forced to 0 */
 } career;
 
 extern career g_career;
@@ -66,5 +70,8 @@ void pilot_store_current(void);       /* 3857:004d */
 void pilot_load_slot(int slot);       /* 3857:00ec */
 void pilot_switch_slot(int slot);     /* 3857:01a6 */
 void init_default_loadout(void);      /* 2f5e:385f */
+/* maybe_init_difficulty_flags 1068:aa92: if DS:1df3, weather (time of day) 0..4 from rand_bits(3)
+ * against DS:1df4 {3,4,5,6,7} */
+void career_pick_weather(void);
 
 #endif

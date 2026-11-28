@@ -1,0 +1,150 @@
+/* sturmovik --overlay-test / --mission-dump: offline checks of the mission runtime.
+ *
+ *   --overlay-test [--data DIR] [-v]
+ *       runs every overlay entry of every mission over its argument range (briefing for all
+ *       variants and years, kill for targets 0..4, events 0..0xff, debrief for every landing
+ *       result after each single kill/event), fails on any interpreter error, and prints the
+ *       opcode coverage.
+ *   --mission-dump FILE.S [--data DIR] [--year N] [--tier N] [--seed N] [--picks ...]
+ *       runs the loader and prints the mission state (slots, waypoints, objects, briefing). */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "ealib.h"
+#include "exe.h"
+#include "mission.h"
+#include "overlay.h"
+#include "rng.h"
+#include "world.h"
+
+static void print_text(const char *t)
+{
+    for (const unsigned char *p = (const unsigned char *)t; *p; p++) {
+        if (*p == 1) fputs("\n\n", stdout);
+        else if (*p == 5 && p[1]) printf("<PLACE %d>", *++p);
+        else if (*p == '\n' || *p >= 0x20) putchar(*p);
+        else printf("{%02x}", *p);
+    }
+    putchar('\n');
+}
+
+static int overlay_test(const char *data, bool verbose)
+{
+    size_t n;
+    uint8_t *scen = ea_load("scenario.bin", &n);
+    if (!scen) return 1;
+    int bad = 0, runs = 0;
+    for (size_t i = 0; i + 60 <= n; i += 60) {
+        char file[16];
+        memcpy(file, scen + i + 0x2d, 13);
+        file[13] = 0;
+        wfile w;
+        if (wfile_load(file, &w) != 0 || !w.blob) {
+            printf("%-12s no blob\n", file);
+            bad++;
+            continue;
+        }
+        static const uint16_t slots[5] = {0x100, 0x200, 0x300, 0x400, 0x500};
+        static const uint8_t names[5] = {1, 2, 3, 4, 5};
+        char buf[OVL_TEXT_SIZE + 1];
+        int nv = w.variant_count ? w.variant_count : 1;
+        int scores[8][4];
+        memset(scores, 0, sizeof scores);
+        bool ok = true;
+        /* briefings */
+        for (int v = 0; v < nv && ok; v++)
+            for (int y = 0; y < 3 && ok; y++) {
+                overlay *o = overlay_create(w.blob, (size_t)w.blob_len);
+                ok = o && overlay_briefing(o, buf, slots, names, v, 0x1234, y);
+                runs++;
+                if (ok && verbose && y == 0) {
+                    buf[OVL_TEXT_SIZE] = 0;
+                    printf("== %s briefing variant %d\n", file, v);
+                    print_text(buf);
+                }
+                /* debrief right after the briefing (nothing happened) */
+                for (int l = 0; l < 4 && ok; l++) {
+                    overlay *o2 = overlay_create(w.blob, (size_t)w.blob_len);
+                    int16_t sc = 0;
+                    ok = o2 && overlay_briefing(o2, buf, slots, names, v, 0x1234, y) &&
+                         overlay_debrief(o2, buf, l, y, &sc);
+                    if (y == 0) scores[v][l] = sc;
+                    runs++;
+                    overlay_destroy(o2);
+                }
+                overlay_destroy(o);
+            }
+        /* single kills / events, then the debrief */
+        for (int v = 0; v < nv && ok; v++) {
+            for (int k = 0; k < 5 && ok; k++) {
+                overlay *o = overlay_create(w.blob, (size_t)w.blob_len);
+                int16_t sc;
+                ok = overlay_briefing(o, buf, slots, names, v, 0, 0) && overlay_kill(o, k) &&
+                     overlay_kill(o, k) && overlay_debrief(o, buf, 3, 0, &sc);
+                runs += 4;
+                overlay_destroy(o);
+            }
+            for (int e = 0; e < 0x100 && ok; e++) {
+                overlay *o = overlay_create(w.blob, (size_t)w.blob_len);
+                int16_t sc;
+                ok = overlay_briefing(o, buf, slots, names, v, 0, 0) && overlay_event(o, e) && overlay_event(o, e) &&
+                     overlay_debrief(o, buf, 3, 0, &sc) && overlay_debrief(o, buf, 0, 2, &sc);
+                runs += 5;
+                overlay_destroy(o);
+            }
+        }
+        printf("%-12s %s blob %4d bytes, %d variant(s), idle debrief scores", file, ok ? "ok  " : "FAIL", w.blob_len, nv);
+        for (int v = 0; v < nv; v++) printf(" [%d %d %d %d]", scores[v][0], scores[v][1], scores[v][2], scores[v][3]);
+        printf("\n");
+        if (!ok) bad++;
+        wfile_free(&w);
+    }
+    free(scen);
+    const unsigned long *cnt = overlay_opcode_counts();
+    printf("%d entry runs; opcodes executed:", runs);
+    for (int i = 0; i < 256; i++)
+        if (cnt[i]) printf(" %02x", i);
+    printf("\n");
+    (void)data;
+    return bad ? 1 : 0;
+}
+
+int missiontool_main(int argc, char **argv)
+{
+    const char *data = "su25", *file = NULL, *picks = NULL;
+    bool verbose = false, otest = false;
+    int year = 0, tier = 0;
+    unsigned seed = 1;
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        bool more = i + 1 < argc;
+        if (!strcmp(a, "--overlay-test")) otest = true;
+        else if (!strcmp(a, "--mission-dump") && more) file = argv[++i];
+        else if (!strcmp(a, "--data") && more) data = argv[++i];
+        else if (!strcmp(a, "--year") && more) year = atoi(argv[++i]) % 1990 - 1;
+        else if (!strcmp(a, "--tier") && more) tier = atoi(argv[++i]);
+        else if (!strcmp(a, "--seed") && more) seed = (unsigned)atoi(argv[++i]);
+        else if (!strcmp(a, "--picks") && more) picks = argv[++i];
+        else if (!strcmp(a, "-v")) verbose = true;
+        else {
+            fprintf(stderr, "usage: sturmovik --overlay-test [--data DIR] [-v]\n"
+                            "       sturmovik --mission-dump FILE.S [--data DIR] [--year 1991] [--tier N] [--seed N] [--picks ...]\n");
+            return 2;
+        }
+    }
+    if (ea_open(data) != 0 || exe_load(data) != 0) {
+        fprintf(stderr, "cannot open game data in '%s'\n", data);
+        return 1;
+    }
+    int r = 0;
+    if (otest) r = overlay_test(data, verbose);
+    if (file) {
+        rng_seed((uint16_t)seed);
+        rng_script(picks);
+        r = mission_dump(file, year < 0 ? 0 : year, tier) ? 0 : 1;
+    }
+    exe_free();
+    ea_close();
+    return r;
+}

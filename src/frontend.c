@@ -302,16 +302,7 @@ static char *g_pravda_buf;   /* DS:b854, 4000 bytes */
 static uint8_t g_paper;      /* DS:b858 */
 static uint8_t g_story_used[9]; /* DS:b89a */
 
-/* maybe_init_difficulty_flags 1068:aa92: weather 0..4 from 3 random bits (table DS:1df4) */
-static void pick_weather(void)
-{
-    static const uint8_t tbl[5] = {3, 4, 5, 6, 7};
-    if (!g_career.weather_pending) return;
-    unsigned r = rng_bits(3);
-    g_career.weather = 0;
-    while (g_career.weather < 5 && tbl[g_career.weather] < r) g_career.weather++;
-    g_career.weather_pending = 0;
-}
+static void pick_weather(void) { career_pick_weather(); }
 
 static int pravda_pick_story(bool campaign)
 {
@@ -595,11 +586,12 @@ static bool show_report_screen(char *buf, bool briefing, int x, int y, int w, in
     return k != KEY_ESC;
 }
 
-static const char *place_from_mission(int slot) { return (slot >= 0 && slot < 16) ? g_mission.place[slot] : ""; }
-
 static const char *g_place_override;
 static bool g_mission_loaded;
 
+static const char *place_from_mission(int slot) { return g_place_override ? g_place_override : mission_slot_place(slot); }
+
+/* mission_init 1068:aad5 (+ mission_briefing's overlay call): load world + mission, run entry 0 */
 static bool ensure_mission(void)
 {
     if (g_mission_loaded) return true;
@@ -614,9 +606,12 @@ static bool ensure_mission(void)
         free(all);
     }
     text_set_place_resolver(place_from_mission);
-    pick_weather(); /* normally done by Pravda already (maybe_init_difficulty_flags) */
-    g_mission_loaded = mission_load(g_mission_file, g_career.p.year, g_mission_variant, g_place_override);
-    return g_mission_loaded;
+    g_career.difficulty = g_rank_tier[g_career.p.rank % 7];
+    g_mission_force_variant = g_mission_variant; /* --variant */
+    g_mission_loaded = mission_init(g_mission_file, g_career.p.year, g_career.difficulty, 0);
+    if (!g_mission_loaded) return false;
+    mission_make_briefing();
+    return true;
 }
 
 void frontend_set_place(const char *name) { g_place_override = name; }
@@ -627,7 +622,7 @@ bool briefing_screen(void)
     if (!ensure_mission()) return false;
     static char buf[TEXT_BUF_SIZE + 16];
     memset(buf, 0, sizeof buf);
-    memcpy(buf, g_mission.briefing, sizeof g_mission.briefing);
+    memcpy(buf, g_mis.briefing, OVL_TEXT_SIZE);
     return show_report_screen(buf, true, 0x28, 0x23, 0xb0, 0x94, 0, 0);
 }
 
@@ -635,11 +630,11 @@ bool briefing_screen(void)
 
 static picture g_misc; /* DS:2f90 "misc" */
 
-/* world_to_map_xy 2f5e:18b9: the game keeps positions <<8, so (pos>>16) = file units >> 8 */
+/* world_to_map_xy 2f5e:18b9 (raw positions, pos>>16) */
 static void world_to_map_xy(int32_t x, int32_t z, int *mx, int *my)
 {
     static const int16_t xoff[3] = {3, 98, 61}; /* DS:2674 */
-    int16_t xs = (int16_t)(x >> 8), zs = (int16_t)(z >> 8);
+    int16_t xs = (int16_t)(x >> 16), zs = (int16_t)(z >> 16);
     *mx = (int)((int32_t)xs * 0xd3 / 0x407) + xoff[g_career.p.year % 3] - 4;
     *my = 0xba - (int)((int32_t)zs * 0xb7 / 0x407) - 4;
 }
@@ -648,15 +643,15 @@ static void map_draw_legend(void)
 {
     static const int16_t pos[3][2] = {{236, 86}, {8, 84}, {4, 84}}; /* DS:2668 */
     int x = pos[g_career.p.year % 3][0], y = pos[g_career.p.year % 3][1];
-    int h = g_mission.nwaypoints * 0xc + 10;
+    int h = g_mis.nwaypoints * 0xc + 10;
     gfx_fill_rect(x - 2, y - 0xc, 0x3a, h, 0x0b, PATTERN_SOLID);
     gfx_rect_outline(x - 2, y - 0xc, 0x3a, h, 1); /* DS:cd2d == 0 -> 1 */
     gfx_text4x6(x + 0x10, y - 9, "LEGEND");
-    for (int i = 0; i < g_mission.nwaypoints; i++) {
+    for (int i = 0; i < g_mis.nwaypoints; i++) {
         int ly = y + i * 0xc;
         gfx_fill_rect(x, ly, 7, 7, 0, PATTERN_SOLID);
         gfx_blit(&g_misc, 0x20 + i * 8, 0x20, 8, 7, x, ly);
-        gfx_text4x6(x + 8, ly + 1, g_mission.wp[i].name);
+        gfx_text4x6(x + 8, ly + 1, g_mis.wp_name[i]);
     }
 }
 
@@ -677,7 +672,7 @@ bool show_mission_map(bool briefing)
     static const char *maps[3] = {"1991_", "1992_", "1993_"}; /* DS:2698 */
     gfx_load_screen_pic(maps[g_career.p.year % 3]);
     map_draw_legend();
-    for (int i = 0; i < g_mission.nwaypoints; i++) map_draw_waypoint(i + 1, g_mission.wp[i].x, g_mission.wp[i].z);
+    for (int i = 0; i < g_mis.nwaypoints; i++) map_draw_waypoint(i + 1, g_mis.wp[i][0], g_mis.wp[i][2]);
     input_flush();
     int k;
     if (briefing) {
@@ -685,7 +680,7 @@ bool show_mission_map(bool briefing)
     } else {
         /* in flight: blink the player marker (misc 8x7 at (heading/45 deg * 8, 0x35)) every 64 ticks */
         int mx, my;
-        world_to_map_xy(g_mission.start_x, g_mission.start_z, &mx, &my);
+        world_to_map_xy(g_mis.obj ? g_mis.obj[0].x : g_mis.start[0], g_mis.obj ? g_mis.obj[0].z : g_mis.start[2], &mx, &my);
         static uint8_t under[7 * 32];
         uint8_t *px = gfx_pixels();
         int bx = mx & 0xfff0;
@@ -715,7 +710,6 @@ bool show_mission_map(bool briefing)
 #define NUM_WEAPONS 13
 static picture g_weapons; /* DS:25ee */
 static uint8_t g_stock_left[NUM_WEAPONS]; /* DS:e5a6 */
-int g_fuel_bonus; /* DS:2c82: +500 per empty hardpoint */
 
 /* DS:3172: stock per weapon and rank */
 static const uint8_t weapon_stock[NUM_WEAPONS][7] = {
@@ -745,11 +739,7 @@ static bool weapon_allowed(int w, int hp)
     return w <= 12;
 }
 
-static void apply_loadout(bool reset_station)
-{
-    /* copies the stores definitions into DS:e1ab.. for the flight model; nothing to show here */
-    (void)reset_station;
-}
+static void apply_loadout(bool reset_station) { mission_apply_loadout(g_career.p.hardpoints, reset_station); }
 
 static void draw_hardpoint(bool sel, int hp)
 {
@@ -832,9 +822,9 @@ bool weapons_loadout_only(void)
     } while (k != KEY_ESC && k != KEY_ENTER);
     pic_free(&g_weapons);
     apply_loadout(true);
-    g_fuel_bonus = 0;
+    g_stores.fuel_bonus = 0; /* DS:2cc2: weapon 12 is a drop tank */
     for (int i = 1; i < NUM_HARDPOINTS; i++)
-        if (p->hardpoints[i] == 12) g_fuel_bonus += 500;
+        if (p->hardpoints[i] == 12) g_stores.fuel_bonus += 500;
     p->loadout_custom = 1;
     config_save();
     return k != KEY_ESC;
@@ -894,7 +884,7 @@ int frontend_run(void)
             }
             /* the next stage (mission_init + flight) is not ported yet */
             fprintf(stderr, "frontend: mission '%s' (%s, variant %d) ready to fly\n", g_mission_title,
-                    g_mission_file, g_mission.variant);
+                    g_mission_file, g_mis.variant);
             return 0;
         }
     }

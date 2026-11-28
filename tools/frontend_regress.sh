@@ -29,7 +29,10 @@ run() { # name ref cfg picks keys
 }
 
 S="$ROOT/build/shots"; R="$ROOT/tests/frontend/ranked.cfg"
-P="5,0,1,20,0,2,6,1,0,0,0,15"   # p3 Pravda + RECON variant 0, airbases 0/0, location 15 (Lieskau)
+# mission_init consumes 12 values before the first placement pick: rand16 (reseed), the player's
+# brain (rand_bits 4) and 2 per dynamic object of the world file (5 trucks in 1991.w and 1992.w)
+Z="0,0,0,0,0,0,0,0,0,0,0,0"
+P="5,0,1,20,0,2,6,1,$Z,0,0,0,15"   # p3 Pravda + RECON airbases 0/0, variant 0, location 15 (Lieskau)
 run p1_roster_edit  "$S/p1.png" "" "$P" "Enter"
 run p2_roster_new   "$S/p2.png" "" "$P" "Enter,Enter"
 run p3_pravda       "$S/p3.png" "" "$P" "Enter,Enter,Enter"
@@ -52,9 +55,9 @@ run e10_brief_fuel  "$F/e10.png" "$R" "5" "Esc,Enter,Enter,Down,Down,Enter"
 run e11_brief_fuel2 "$F/e11.png" "$R" "5" "Esc,Enter,Enter,Down,Down,Enter,PgDn"
 run e12_loadout_cpt "$F/e12.png" "$R" "5" "Esc,Enter,Enter,Down,Down,Enter,PgDn,Enter,Enter"
 B="Enter,Down,Down,Enter"
-run h1_brief_fuel   "$F/h1.png"  "$R" "0,0,0,0,0,0,1,2,1,0" "$B"
-run h2_map92        "$F/h2.png"  "$R" "0,0,0,0,0,0,1,2,1,0" "$B,Enter,Enter"
-run h3_loadout      "$F/h3.png"  "$R" "0,0,0,0,0,0,1,2,1,0" "$B,Enter,Enter,Enter"
-run h4_loadout_up   "$F/h4.png"  "$R" "0,0,0,0,0,0,1,2,1,0" "$B,Enter,Enter,Enter,Left,Left,Up"
-run h5_loadout_dn   "$F/h5.png"  "$R" "0,0,0,0,0,0,1,2,1,0" "$B,Enter,Enter,Enter,Left,Left,Up,Right,Right,Right,Down,Down"
+run h1_brief_fuel   "$F/h1.png"  "$R" "0,0,0,0,0,0,1,2,$Z,1,0" "$B"
+run h2_map92        "$F/h2.png"  "$R" "0,0,0,0,0,0,1,2,$Z,1,0" "$B,Enter,Enter"
+run h3_loadout      "$F/h3.png"  "$R" "0,0,0,0,0,0,1,2,$Z,1,0" "$B,Enter,Enter,Enter"
+run h4_loadout_up   "$F/h4.png"  "$R" "0,0,0,0,0,0,1,2,$Z,1,0" "$B,Enter,Enter,Enter,Left,Left,Up"
+run h5_loadout_dn   "$F/h5.png"  "$R" "0,0,0,0,0,0,1,2,$Z,1,0" "$B,Enter,Enter,Enter,Left,Left,Up,Right,Right,Right,Down,Down"
 exit $fail

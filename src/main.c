@@ -5,6 +5,7 @@
 
 #include "career.h"
 #include "ealib.h"
+#include "exe.h"
 #include "frontend.h"
 #include "input.h"
 #include "pic.h"
@@ -12,6 +13,8 @@
 #include "rng.h"
 #include "screens.h"
 #include "view.h"
+
+int missiontool_main(int argc, char **argv); /* missiontool.c */
 
 static framebuffer g_fb;
 
@@ -38,6 +41,8 @@ int main(int argc, char **argv)
     bool headless = false;
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--view")) return view_main(argc, argv);
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--overlay-test") || !strcmp(argv[i], "--mission-dump")) return missiontool_main(argc, argv);
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
         else if (!strcmp(argv[i], "--headless")) headless = true;
@@ -57,6 +62,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "cannot open game archives in '%s' (need original SU25.0-SU25.6)\n", data);
         return 1;
     }
+    /* the mission loader reads object classes and descriptors from the user's SU25.EXE */
+    if (exe_load(data) != 0) fprintf(stderr, "warning: cannot load %s/SU25.EXE; missions will not load\n", data);
     size_t n;
     uint8_t *pal = ea_load("palette.2", &n);
     if (!pal || n < 768) { fprintf(stderr, "palette.2 missing\n"); return 1; }

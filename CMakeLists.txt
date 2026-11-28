@@ -29,6 +29,8 @@ add_executable(sturmovik
     src/render.c
     src/render_obj.c
     src/view.c
+    src/overlay.c
+    src/missiontool.c
 )
 target_compile_options(sturmovik PRIVATE -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(sturmovik PRIVATE SDL3::SDL3 m)

@@ -112,7 +112,7 @@ int view_main(int argc, char **argv)
 {
     const char *data = "su25", *mission = NULL, *shot = NULL, *cam = "cockpit";
     int over_alt = 1000, year = 1991, variant = 0, tod = 0, zoom = 7, detail = 2;
-    unsigned seed = 1;
+    unsigned seed = 2; /* mission_init order: lands RECON/TANKS/FUEL 1991 at Brody like the DOSBox captures */
     bool headless = false, overlay = false, noplayer = false, have_pos = false, have_hpr = false, have_start = false;
     int32_t pos[3] = {0}, hpr[3] = {0}, start[3] = {0};
     for (int i = 1; i < argc; i++) {
