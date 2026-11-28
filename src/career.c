@@ -182,6 +182,9 @@ bool config_load(bool apply_options)
         g_career.video = b[1], g_career.control = b[2], g_career.sound_flags = b[3];
         g_career.sound_device = b[4], g_career.detail = b[5], g_career.cockpit_speed = b[6];
         g_career.b7 = b[7], g_career.easy_landings = b[8], g_career.b9 = b[9], g_career.flicker = b[10];
+        /* config_init 3857:053d: sound device 0xff = autodetect (PC speaker, Tandy, AdLib if one
+         * answers); we always have the AdLib */
+        if (g_career.sound_device == 0xff) g_career.sound_device = 2;
     }
     memcpy(g_career.slots, b + 11, sizeof g_career.slots);
     free(b);
