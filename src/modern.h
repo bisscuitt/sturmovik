@@ -5,7 +5,8 @@
  * How a frame is made (game.c): the original renderer draws the 3D view at 320x200 as always
  * (that picture drives the game and the 2D layers); g_render_snapshot keeps a copy of it before
  * the 2D layers; render_hd.c draws the same world into the hi-res canvas. At present time every
- * original pixel the 2D layers left untouched (frame == snapshot) inside the 3D viewport shows
+ * original pixel the 2D layers left untouched (frame == snapshot, and not covered by a cockpit
+ * frame piece: modern_cover) inside the 3D viewport shows
  * the hi-res 3D, every other pixel is the 2D layer, scaled up nearest-neighbour. On a wide canvas
  * the 320-pixel layers sit in the middle; the 3D view fills the sides, and rows outside the 3D
  * viewport (the instrument panel) get a plain fill in the panel's main colour. */
@@ -67,5 +68,8 @@ int modern_screenshot(const framebuffer *fb, int dx, int dy, const char *path);
 /* interactive frame pacing with interpolation: while waiting for the next simulation step,
  * show in-between frames at the display rate; returns false if it did nothing (caller sleeps) */
 bool modern_idle(const framebuffer *fb, int dx, int dy);
+
+/* the cockpit marks the pixels its frame pieces cover (always shown as 2D) */
+void modern_cover(int x, int y);
 
 #endif
