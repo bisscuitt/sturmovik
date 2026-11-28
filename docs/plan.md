@@ -33,14 +33,14 @@ Front end (`src/gfx.c`, `text.c`, `input.c`, `rng.c`, `career.c`, `mission.c`, `
   report template engine (codes 0..0x14), `edit_text_line`, `popup_ask_key`, `draw_rank_and_medals`
 - [x] su25.cfg + pilot records (`$XDG_CONFIG_HOME/sturmovik/su25.cfg`, `--cfg`; falls back to reading `<data>/su25.cfg`)
 - [x] roster, Pravda, mission select, briefing pages, campaign map, weapons loadout; `--screen frontend` chains them
-  like `game_main` (title animation 2c44 not ported; copy protection is `--screen protect`)
+  like `game_main`, starting with the title sequence 2c44 (`src/title.c`, `--no-intro`) and, with `--protect`, the copy protection
 - [x] headless testing: `--keys` (scripted DOS key codes; the frame shown when they run out is saved to `--shot`)
   and `--picks` (results of the game's RNG calls, to reproduce a capture)
 - [x] debrief: solitude/funeral pictures, promotion offer, MISSION OUTCOME pages, return to mission select/roster
   (`--screen debrief`); success path (brag, square, medal, promotion) captured with a test EXE that forces
   the raw score (`build/re/SU25_SCORE10K.EXE`) and mirrored with `--raw-score`; 28 more cases, all 0 px
 - [x] mission runtime (`feature/mission-runtime`): `src/mission.c` ports load_scenario_file 1068:81d2 (one
-  placement for the front end and the renderer), `src/overlay.c` runs the mission code blobs (briefing text,
+  placement for the front end and the renderer), `src/overlay.c` runs the mission code blobs on the shared 8086 core `src/x86.c` (briefing text,
   kill/event hooks, debrief score), evaluate_mission_end / score_mission / medals, apply_loadout
 
 3D renderer (`feature/renderer`): `src/exe.c` (EXEPACK unpack of the user's SU25.EXE), `fixmath.c`, `model.c` (PNT + EXE faces/trees via descriptors), `world.c` (the renderer's view of the mission loader's objects), `render.c` (render_view: camera, frustum, grid, LOD, sort, horizon), `render_obj.c` (draw_object: shift-table/CSD vertex transform, side cache, draw tree, clip, primitives), `raster.c` (2D primitives, emulator-verified byte-identical to the original), `view.c` (`sturmovik --view`: headless `--shot` or fly-cam).
@@ -54,7 +54,8 @@ Game loop (`feature/game-loop`): `src/game.c` ports game_main's sim loop (1068:0
 - [x] HUD (`src/hud.c`, draw_hud 1068:b1ae; 0 px in 46 captures, `tests/hud/regress.sh`) and cockpit (`src/cockpit.c`, 1068:c6aa..d884; panel 0 px, instruments fitted to 28 in-flight captures, `tests/cockpit/regress.sh`): subsystems.md §6. The game loop's first frame of the p-series session equals DOSBox p9 over the whole frame (`tests/game/inflight_regress.sh`)
 - [x] tests: `tests/game/run.sh` (outcomes: Ctrl-Q, crash → funeral, hop landing, eject, menu end), `tests/game/full_run.sh` / `crash_run.sh` (frames of a whole run)
 - [x] weapons (`feature/weapons`): `src/weapons.c` (stores, fire_weapon, projectiles with guidance and hit rolls, targeting + views F7/F8/F10, flares/chaff/jammers, explosions drawn by the EXPLOSIO callback, smoke, craters, projectile_detonate with kill scoring and wrecks, threat counters), `src/damage.c` (player_take_hit, damage_effects_tick), `src/geom.c`; the seeker/geometry maths and player_take_hit are bit-exact under emulation (`tests/weapons/run.sh`), explosions/flares/chaff/missile/designator compared with DOSBox (build/dosbox-weapons/shots); a headless ARTIL strike kills the five guns and gets the success debrief
-- [ ] AI, screen shake (382d:01e3/020f), broken-glass gauges (1cf6/c688 callers unknown)
+- [x] AI (below)
+- [x] polish (`feature/polish`): title sequence 2f5e:2c44 with its music, chained before the roster (and after Esc in the roster) like game_main, `--no-intro`/`--intro`, any key skips (`tests/title/run.sh`: credits phase 0 px, moving phases within a few px of frame-time-dependent positions); copy protection chained after the title with `--protect` (game RNG random(0x9f); three misses quit); screen shake on player hits (382d); the aircraft shadow pool 1068:9e9e; HUD "OUT OF FUEL" checked against a capture (tests/hud h30/h31). The broken-glass gauges (1068:1cf6/1d16/c688, sfx 0x0e) have no caller in the EXE: dead code, nothing to port
 1. platform: window, 8-bit framebuffer + palette, input, timer, OPL audio
 2. assets: C ports of the Python decoders
 3. UI/career: roster, briefings, Pravda/medal/funeral screens
@@ -69,7 +70,7 @@ Higher resolution and widescreen via an optional GL renderer, remappable control
 
 ## Hand-off: front end → gameplay/renderer
 - **Map positions.** Positions are file units <<8 (raw). The map uses pos>>16: x = (x>>16)*211/1031 + {3,98,61}[year] - 4, y = 0xb6 - (z>>16)*183/1031.
-- **Regression.** Run `tools/frontend_regress.sh` after any front-end change (52 cases incl. the end of mission, all 0 px).
+- **Regression.** Run `tests/run_all.sh` (everything) or `tools/frontend_regress.sh` after any front-end change (52 cases incl. the end of mission, all 0 px).
 
 ## Hand-off: mission runtime → game loop (`src/mission.h`)
 - **Init.** `mission_init(file, year, tier, ticks)` = the loading part of mission_init 1068:aad5 (rand16 reseed, weather, player + shadow = objects 1 and 2, `199N.w`, the `.S` with its overlay). `g_mis` holds everything game_main needs: objects (`mis_obj`: class, descriptor, raw position, heading, global/brain/objective flags, slot, AI script), player start `start` (already 1500 units back) and `start_heading`, landing point, slots (`slot_obj`/`slot_name`/`slot_pos`), map waypoints, airfields, airbases, friend brains, variant, title, flags (no_score 0x8a, debrief_flag 0x8b). `mission_make_briefing()` runs entry 0 (the front end does both in `frontend_load_mission`).
@@ -109,4 +110,17 @@ Higher resolution and widescreen via an optional GL renderer, remappable control
 - **Weapons/effects** go through `src/ai_ext.c` -> `src/weapons.h` (launch, threat lock/illuminate, explosion, smoke puff, crater, wreck). The weapons stage calls `ai_kill_object(id, 4|5, 0)` (hits, shot-down aircraft fall as state 7 and are hidden on impact like the original; no wreck model) and `ai_enemy_attacked(pos)` (a2fe) through `g_weapons_ai`.
 - **Player crash.** `game_player_crash`/the FM crash call `ai_player_crash_begin(smoke, speed)` (speed 0 after an FM crash, 2e81:01ed); `player_wreck_update` calls `ai_player_wreck_update` and winds FM +0x1a8.
 - **Testing.** `SU_AI_TRACE=N` dumps every brain each N frames (`ai: f ... obj ... st .. eng ..`); `tests/ai/run.sh` (PY = unicorn python) compares the math, `ai_think` on random scenes and whole scheduler/detection/intercept runs with the original; `tests/ai/run.sh fly` runs headless flights (SAM sites lock and launch at the player; the CONVOY trucks drive and the airfields' aircraft take off and patrol). The AI draws random numbers in flight like the original, so RNG-dependent expectations (e.g. tests/weapons/strike.sh player_hits) shift when AI behaviour changes.
-- **Open.** The aircraft shadow pool of 9e9e and the blinking lights/rotating radar 38bf:016e are not ported; the DS:0e4f/garbage-template quirks are kept or documented in docs/re/ai.md.
+- **Open.** The blinking lights/rotating radar 38bf:016e are not ported (renderer); the aircraft shadow pool 9e9e is (game.c `ac_shadow_update`, brain +5 bit 8 = has a shadow); the DS:0e4f/garbage-template quirks are kept or documented in docs/re/ai.md.
+
+## Housekeeping (`chore/housekeeping`)
+- **One 8086 core.** `src/overlay.c` no longer has its own decoder: it runs the mission overlays on `src/x86.c` (same core as the sound drivers). x86.c gained three optional hooks (`memchk` to refuse accesses -> error 5, `opcount` histogram, `trace`); overlay.c uses them for its strict memory map, the `--overlay-test` opcode coverage and `overlay_set_trace`. Unknown opcodes still stop the run (x86 error 1). Verified: `--overlay-test -v` output byte-identical to before (31 missions, 53 briefings, debrief expectations), `tests/sound/compare.sh` identical, `tools/frontend_regress.sh` 52/52 at 0 px. Test shims that compile `overlay.c` (tests/ai, tests/collide) now also link `x86.c`.
+- **One test runner.** `tests/run_all.sh [--quick] [--no-build] [--only a,b] [--list]` builds with cmake and runs frontend, game, inflight, hud, cockpit, pad, strike, ai-fly and (with unicorn and `build/re/SU25_UNP.EXE`) fm, collide, sound, weapons, ai; prints a PASS/FAIL/SKIP table, exit 1 on any failure. `--quick` skips cockpit (~100 s). Logs: `build/test-logs/`.
+- **Python.** Every script that needs it sources `tests/pyenv.sh`: `$PY` (alias `$PYTHON`), else `.venv/bin/python`, else `python3`. `tools/setup-test-env.sh` creates the git-ignored `.venv` from `tests/requirements.txt` (unicorn 2.1.4, pillow 10.2.0).
+- **Warnings.** `-Wall -Wextra` build of src/ is clean (the one text.c format-overflow fixed); `cmake -DSTURMOVIK_WERROR=ON` makes warnings errors (CI).
+
+## Hand-off: polish (title, protection, shake, shadows)
+- **Front-end chain.** `frontend_run` (src/frontend.c) = game_main 1068:016a..: TITLE (`title_sequence`, if `g_fe_title` = DS:00d8; also after Esc in the roster) -> copy protection (`screen_protect`, if `g_fe_protect` = DS:00d9; cleared once passed) -> roster -> ... main.c: the title is on for interactive play, off for headless/scripted runs unless `--intro` (so every key-script test is unchanged); `--no-intro`, `--protect`.
+- **Title.** `src/title.c`; headless `--screen title --title-at TICKS --shot OUT [--ticks N]` writes the frame at that clock; `SU_TITLE_DUMP=dir,from,to` dumps every frame in a clock range (used to fit captures). It draws random numbers (explosion debris) and keeps its own clock; music only when interactive (audio device).
+- **Shake.** `game_shake_start(g, axis, ticks)` (game.h); applied to the presented frame and to `--shot`/`--shot-dir` frames. Not compared with a capture (needs a hit in the cockpit view at a known instant).
+- **Aircraft shadows.** game.c `ac_shadow_update` before render_view; `SU_SHADOW_TRACE=1` prints the slots every 100 frames. Logic port, not capture-verified.
+- **Still open (front end / loop).** The ceiling message "ALTITUDE" (same path as OUT OF FUEL) has no capture; the hi-res mouse (control 4) is treated as the mouse; the in-flight FLICKER option is stored but has no effect.

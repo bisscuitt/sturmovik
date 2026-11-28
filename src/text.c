@@ -210,7 +210,7 @@ static void format_medal_awards(int n, unsigned bits, char *tmp, char *buf)
 void expand_report_template(int mode)
 {
     (void)mode;
-    char buf[400], tmp[200];
+    char buf[1200], tmp[200];
     career *c = &g_career;
     g_medals_done = false;
     g_nsections = 1;
@@ -245,7 +245,7 @@ void expand_report_template(int mode)
             text_insert("\x01\x01", 0);
             if (c->fate >= 3) {
                 int si = c->fate == 7 ? 0x7e : c->fate + 0x38;
-                sprintf(buf, "%s %s", c->p.name, strings_bin_get_copy(si));
+                snprintf(buf, sizeof buf, "%s %s", c->p.name, strings_bin_get_copy(si));
                 text_insert(buf, 0);
                 break;
             }

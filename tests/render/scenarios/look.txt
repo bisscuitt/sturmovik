@@ -1,0 +1,20 @@
+# RECON 1991, day: looking around (ctrl-arrows): maybe_rotate_vector_angles, the look marker
+# picks: 0,0,1,20,0,2,6,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15
+# keys: Enter,Enter,Enter,Enter,Enter,Enter,Enter,Enter,Enter
+2 key 0x4b01
+3 key 0x4b01
+4 key 0x4b01
+6 shot left
+7 key 0x4801
+8 key 0x4801
+10 shot leftup
+11 key BS
+13 shot nopanel
+14 key F5
+15 key 0x4d01
+16 key 0x4d01
+17 key 0x5001
+19 shot chase
+20 key +
+22 shot zoom
+23 end

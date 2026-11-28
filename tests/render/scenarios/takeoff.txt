@@ -1,0 +1,20 @@
+# RECON 1991, day: full throttle, take off, gear up (time slicing, the view cache, images)
+# picks: 0,0,1,20,0,2,6,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15
+# keys: Enter,Enter,Enter,Enter,Enter,Enter,Enter,Enter,Enter
+0 key 5
+100 shot roll100
+180 shot roll180
+300 shot roll300
+380 shot roll380
+430 stick 0 70
+460 shot rotate
+470 stick 0 0
+540 shot climb540
+650 key g
+700 key F5
+720 shot chase
+760 key F4
+780 shot side
+800 key F1
+860 shot cockpit860
+861 end

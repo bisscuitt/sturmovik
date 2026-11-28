@@ -40,6 +40,10 @@ typedef struct robj {
 #define RVIEW_CAP 50
 typedef struct {
     uint32_t frame;           /* +2 */
+    bool cacheflag;           /* +0x10: cached objects are flagged only during the frame, and no
+                               * skip-once / partial flags (0 in the game's context) */
+    bool img_on;              /* +0x58: image cache */
+    int img_age, img_angle;   /* +0x54, +0x56 */
     int stride;               /* +6 */
     int stride_saved;         /* DS:0102 */
     int cap;                  /* +8 */
@@ -76,8 +80,10 @@ robj *rworld_group_begin(rworld *w);
 robj *rworld_add_child(rworld *w, robj *group, uint16_t desc, int32_t x, int32_t y, int32_t z, int yaw);
 void rworld_group_end(rworld *w, robj *group);
 void rworld_free(rworld *w);
-/* the game's context: stride 8 (rworld_init gives stride 1, a still frame tests everything) */
-void rworld_set_stride(rworld *w, int stride);
+/* alloc_render_context 1ec0:4142 (cache flag, stride, cache size, images, image age, angle):
+ * the game uses (0, 8, 50, 1, 25, 16), the title (1, 1, 0, 1, 25, 80); rworld_init sets
+ * (1, 1, 0, 0, 25, 16): every object tested, nothing kept between frames */
+void rworld_set_context(rworld *w, bool cacheflag, int stride, int cap, bool img, int age, int angle);
 /* set_view_mode 1068:1593: view_flush_cache 1ec0:5675 and one frame at stride 1 */
 void render_view_switch(rworld *w);
 /* tracked_object_add 1ec0:3c1e: test o every frame for the next 8 frames (new objects) */

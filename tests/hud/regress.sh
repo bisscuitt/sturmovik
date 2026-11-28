@@ -21,7 +21,8 @@ OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 stage=0; [ "${1:-}" = "--stage" ] && stage=1
 fail=0
-CMP="python3 $ROOT/tests/hud/hudcmp.py"
+. "$ROOT/tests/pyenv.sh"
+CMP="$PY $ROOT/tests/hud/hudcmp.py"
 
 cc -std=c17 -O2 -I"$ROOT/src" -o "$OUT/hudtest" "$ROOT/tests/hud/hudtest.c" \
     "$ROOT"/src/{hud,raster,gfx,font,ealib,pic,exe,fixmath,rng,fm}.c -lm || exit 1
@@ -67,6 +68,10 @@ t h06_taccel    hud/h06_time_accel.png    cockpit $L tacc=1
 t h07_weapon    hud/h07_weapon_next.png   cockpit $L def=0x153e rounds=2
 t h08_weapon2   hud/h08_weapon_next2.png  cockpit $L def=0x1596 rounds=2
 t h09_stick     hud/h09_stick.png         cockpit $L stickx=36 sticky=36
+# hud_message_4s "OUT OF FUEL" (3bc8:01ce): a session with a su25.fmd whose fuel is 2 (h30 parked, h31
+# 1 s after full throttle); red day HUD; above y 104 (the dashboard lamps share the red)
+RECT=0,0,319,103 RGB=170,0,0 t h30_fuel_parked hud/h30_fuel_parked.png cockpit $L color=4
+RECT=0,0,319,103 RGB=170,0,0 t h31_out_of_fuel hud/h31_out_of_fuel.png cockpit $L color=4 "msg=OUT OF FUEL"
 
 # in flight (raw state fitted per frame): rolling, climb, then stalls with negative G and STALL
 t h10_throttle_3s  hud/h10_throttle_3s.png  cockpit $L spd=24 climb=-13 thrust=60

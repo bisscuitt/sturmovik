@@ -1,0 +1,28 @@
+# RECON 1991, day: MEDIUM then LOW from the in-flight menu (templates, apply_detail_level,
+# SPHERES off at LOW)
+# picks: 0,0,1,20,0,2,6,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15
+# keys: Enter,Enter,Enter,Enter,Enter,Enter,Enter,Enter,Enter
+2 key Esc
+2 key Right
+2 key Right
+2 key Right
+2 key Right
+2 key Down
+2 key Enter
+5 shot med_cockpit
+6 key F5
+9 shot med_chase
+10 key F4
+13 shot med_side
+14 key Esc
+14 key Right
+14 key Right
+14 key Right
+14 key Right
+14 key Enter
+17 shot low_side
+18 key F1
+21 shot low_cockpit
+22 key F9
+25 shot low_overhead
+26 end

@@ -15,8 +15,6 @@ typedef struct {
 } vrec;
 
 #define NOT_PROJ 0x7ffe
-#define IMG_MAX_AGE 0x19 /* render context +0x54 */
-#define IMG_ANGLE 0x10   /* +0x56 (+0x58 = 1: images on) */
 static vrec g_v[MODEL_MAX_VERTS + 4];
 static uint8_t g_side[MODEL_MAX_FACES];
 static const msub *g_m;
@@ -811,8 +809,9 @@ void rdraw_object(drec *r)
         int32_t c8 = (int32_t)exe_u32(d + 8);
         int16_t rh = (int16_t)(r->dist >> 16), ch = (int16_t)(c8 >> 16);
         bool far_ = rh > ch || (rh == ch && (uint16_t)r->dist < (uint16_t)c8);
-        if (age >= 0 && age <= IMG_MAX_AGE && abs((int16_t)(g_r.yaw - img->yaw)) < IMG_ANGLE &&
-            abs((int16_t)(g_r.pitch - img->pitch)) < IMG_ANGLE && abs((int16_t)(g_r.roll - img->roll)) < IMG_ANGLE &&
+        int tol = g_r.view->img_angle;
+        if (age >= 0 && age <= g_r.view->img_age && abs((int16_t)(g_r.yaw - img->yaw)) < tol &&
+            abs((int16_t)(g_r.pitch - img->pitch)) < tol && abs((int16_t)(g_r.roll - img->roll)) < tol &&
             far_ && img->desc == o->desc && img->model == g_m && img->zoom == g_r.zoom) {
             image_replay(img);
             r->img = img;
@@ -820,7 +819,8 @@ void rdraw_object(drec *r)
         }
     }
     /* c881: (re)record if cacheable (0x10), unclipped and far beyond the cache distance */
-    if ((o->flags & 0x10) && !r->clip && (int16_t)(exe_u16(d + 0xa) * 4 + 0x13) < (int16_t)(r->dist >> 16)) {
+    if (g_r.view->img_on && (o->flags & 0x10) && !r->clip &&
+        (int16_t)(exe_u16(d + 0xa) * 4 + 0x13) < (int16_t)(r->dist >> 16)) {
         if (img && (img->model != g_m || img->desc != o->desc)) {
             free(img);
             img = NULL;

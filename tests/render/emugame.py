@@ -70,6 +70,7 @@ class Game:
         self.reseed = False
         m.timer_on = True
         m.hook(0x2cc5, 0x000b, self._getkey)
+        m.hook(0x2cc5, 0x0205, self._palette)
         m.hook(0x1ec0, 0x8f08, self._rand_bits)
         m.hook(0x1ec0, 0x8f5e, self._random)
         m.hook(0x1ec0, 0x8ee6, self._rand_bit)
@@ -188,6 +189,10 @@ class Game:
                 self.done = True
                 return True
         self.ret(k)
+        return False
+
+    def _palette(self, m):
+        m.pal8 = m.rb(self.arg(1), self.arg(0), 768)
         return False
 
     def _rand_bits(self, m):

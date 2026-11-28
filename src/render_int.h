@@ -51,6 +51,7 @@ typedef struct {
     bool long_proj;           /* DS:e023 */
     int faces;
     uint32_t frame;           /* render context +2 */
+    const rview *view;
 } rstate;
 
 extern rstate g_r;

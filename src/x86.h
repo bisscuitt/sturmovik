@@ -3,7 +3,11 @@
  * Used to run the original sound drivers (*DRIVE.DRV, loaded from the user's own game
  * archives) exactly as the game does: see src/sound.c and docs/re/subsystems.md section 9.
  * 1 MiB flat memory, no protected mode, no FPU, no interrupts other than INT n being
- * reported to the host.  Port I/O goes to host callbacks. */
+ * reported to the host.  Port I/O goes to host callbacks.
+ *
+ * Also runs the mission overlays (src/overlay.c): the memchk/opcount/trace hooks give that user
+ * its strict memory map, coverage statistics and instruction trace.  Unknown opcodes stop the run
+ * (error 1) rather than being guessed at. */
 #ifndef SU_X86_H
 #define SU_X86_H
 #include <stdbool.h>
@@ -23,8 +27,12 @@ typedef struct x86 {
     uint8_t (*in)(void *user, uint16_t port);
     void (*out)(void *user, uint16_t port, uint8_t v);
     bool (*intr)(void *user, struct x86 *cpu, uint8_t n); /* INT n; return false = unhandled */
+    /* optional host hooks (all may be NULL) */
+    bool (*memchk)(void *user, uint32_t lin, bool write); /* return false to refuse the access (error 5) */
+    unsigned long *opcount;                                /* [256]: executed opcode histogram */
+    void (*trace)(void *user, const struct x86 *cpu, uint16_t cs, uint16_t ip, uint8_t op); /* before each insn */
     uint64_t insns;
-    int error; /* 0 ok, 1 bad opcode, 2 halted, 3 step limit, 4 unhandled int */
+    int error; /* 0 ok, 1 bad opcode, 2 halted, 3 step limit, 4 unhandled int, 5 memory access refused by memchk */
     uint32_t error_at; /* linear address of the faulting instruction */
 } x86;
 

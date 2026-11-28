@@ -22,8 +22,11 @@ bool weapons_loadout_only(void);
  * (briefing_screen or frontend_run) and g_career.fate/landing set (mission_evaluate_end). */
 bool debrief_screen(void);
 
-/* roster -> Pravda -> mission select -> briefing -> map -> loadout (game_main front half) */
+/* [title] -> [copy protection] -> roster -> Pravda -> mission select -> briefing -> map ->
+ * loadout -> flight -> debrief (game_main). Returns 0 when the window was closed, 1 on quit. */
 int frontend_run(void);
+/* game_main's DS:00d8 (title sequence 2f5e:2c44) and DS:00d9 (copy protection 2f5e:2574) */
+extern bool g_fe_title, g_fe_protect;
 
 /* selected mission (scenario.bin record) */
 extern char g_mission_file[16]; /* DS:e5c3 */

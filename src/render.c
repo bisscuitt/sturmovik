@@ -489,11 +489,19 @@ void rworld_init(rworld *w, int32_t size_x, int32_t size_z)
     w->cappool = 4096;
     w->pool = calloc((size_t)w->cappool, sizeof *w->pool);
     g_gdesc_next = GDESC_BASE;
-    w->view.stride = 1;
-    w->view.cap = RVIEW_CAP;
+    rworld_set_context(w, true, 1, 0, false, 0x19, 0x10);
 }
 
-void rworld_set_stride(rworld *w, int stride) { w->view.stride = stride; }
+void rworld_set_context(rworld *w, bool cacheflag, int stride, int cap, bool img, int age, int angle)
+{
+    rview *v = &w->view;
+    v->cacheflag = cacheflag;
+    v->stride = stride;
+    v->cap = cap < RVIEW_CAP ? cap : RVIEW_CAP;
+    v->img_on = img;
+    v->img_age = age;
+    v->img_angle = angle;
+}
 
 void render_view_switch(rworld *w)
 {
@@ -793,7 +801,7 @@ static bool cull_object(robj *o, drec *r)
     uint16_t Dh = (uint16_t)((uint32_t)dist >> 16) + 1;
     int lod = (Dh <= render_cull_dist(d)) - (render_lod_dist(d) < Dh);
     if (lod < 0 || (!g_cache_pass && !bounds_ok(o, d))) {
-        o->flags |= OBJ_SKIPONCE;
+        if (!g_view->cacheflag) o->flags |= OBJ_SKIPONCE;
         return false;
     }
     object_to_view(o, r);
@@ -807,7 +815,7 @@ static bool cull_object(robj *o, drec *r)
     }
     if (!(o->flags & OBJ_PARTIAL)) {
         if (!frustum_test(o, r)) return false;
-        if (r->clip) o->flags |= OBJ_PARTIAL;
+        if (r->clip && !g_view->cacheflag) o->flags |= OBJ_PARTIAL;
     } else {
         o->flags &= ~OBJ_PARTIAL;
         r->clip = 0xf;
@@ -989,6 +997,7 @@ void render_view(framebuffer *fb, rworld *w, const rcamera *cam, rstats *st)
     rview *v = &w->view;
     g_view = v;
     g_r.frame = v->frame;
+    g_r.view = v;
     if (getenv("RDUMPW") && !v->frame) { /* debug: the world's lists (tests/render) */
         fprintf(stderr, "world gw %d gh %d\nglobal\n", w->gw, w->gh);
         for (robj *o = w->global; o; o = o->next)
@@ -1008,6 +1017,8 @@ void render_view(framebuffer *fb, rworld *w, const rcamera *cam, rstats *st)
     int col = clampi(cam->x >> 24, 0, w->gw - 1), row = clampi(cam->z >> 24, 0, w->gh - 1);
     int cell = row * w->gw + col;
     int stride = v->stride, start = (stride - 1) & (uint16_t)v->frame;
+    if (v->cacheflag) /* view_cache_set_flags 572b */
+        for (int i = 0; i < v->n; i++) v->ent[i]->flags |= OBJ_QUEUED;
     /* the camera's cell: every stride-th object from frame & (stride - 1) */
     batch_begin();
     cull_list(NULL, w->cell[cell], stride, start);
@@ -1113,6 +1124,8 @@ nbr_done:
         }
     }
     v->n = i < v->cap ? i : v->cap;
+    if (v->cacheflag) /* view_cache_clear_flags 56db */
+        for (int k = 0; k < v->n; k++) v->ent[k]->flags &= ~OBJ_QUEUED;
     v->frame++;
     if (v->stride_saved) { /* game_main 1068:1379 */
         v->stride = v->stride_saved;

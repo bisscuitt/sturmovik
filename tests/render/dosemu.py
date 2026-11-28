@@ -608,11 +608,18 @@ class Machine:
     def screen(self):
         return self.rb(0xa000, 0, 64000)
 
+    pal8 = None  # the 8-bit palette last given to the DAC (vga_set_palette256 2cc5:0205)
+
     def rgb(self, pix=None, pal=None):
         pix = self.screen() if pix is None else pix
         pal = self.palette if pal is None else pal
-        lut = [bytes((min(255, pal[i * 3] * 255 // 63), min(255, pal[i * 3 + 1] * 255 // 63),
-                      min(255, pal[i * 3 + 2] * 255 // 63))) for i in range(256)]
+        p8 = self.pal8
+        if p8 and all(p8[i] >> 2 == pal[i] for i in range(768)):
+            # the same 8-bit values the port writes (palette.2), for exact comparisons
+            lut = [bytes(p8[i * 3:i * 3 + 3]) for i in range(256)]
+        else:
+            lut = [bytes((min(255, pal[i * 3] * 255 // 63), min(255, pal[i * 3 + 1] * 255 // 63),
+                          min(255, pal[i * 3 + 2] * 255 // 63))) for i in range(256)]
         return b''.join(lut[p] for p in pix)
 
     def save_ppm(self, path, pix=None, pal=None):

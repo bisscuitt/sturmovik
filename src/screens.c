@@ -9,6 +9,7 @@
 #include "ealib.h"
 #include "font.h"
 #include "pic.h"
+#include "rng.h"
 
 /* VGA palette indices used by the front end */
 enum { COL_BLACK = 0, COL_DKRED = 4, COL_WHITE = 15, COL_GREY = 7 };
@@ -53,8 +54,10 @@ bool screen_protect(framebuffer *fb, unsigned seed, bool interactive, const char
         return false;
     }
     int pairs = sl.n / 2;
-    srand(seed);
-    int pick = rand() % (pairs ? pairs : 1);
+    /* r = random(0x9f) (2f5e:2627): only the first 159 of the 175 pairs can be asked */
+    if (seed) rng_seed((uint16_t)seed);
+    int pick = (int)rng_random(0x9f);
+    if (pick >= pairs) pick = pairs ? pairs - 1 : 0;
     const char *english = sl.str[pick * 2], *russian = sl.str[pick * 2 + 1];
 
     bool passed = false;
@@ -90,12 +93,17 @@ bool screen_protect(framebuffer *fb, unsigned seed, bool interactive, const char
         size_t l = strlen(input);
         if (key == '\r') {
             if (l && strcasecmp(input, english) == 0) { passed = true; break; }
+            if (!l) continue; /* an empty answer does not count (2f5e:26b3) */
             input[0] = 0;
-            if (++tries > 2) break; /* original: three strikes, back to DOS */
+            if (++tries > 2) { /* three misses: fatal_exit(strings.bin[0x85]) */
+                fprintf(stderr, "You have failed to answer this question correctly. "
+                                "Please read your Su-25 Stormovik user's manual\n");
+                break;
+            }
         } else if (key == '\b') {
             if (l) input[l - 1] = 0;
         } else if (key == 27) {
-            break;
+            input[0] = 0; /* edit_text_line returns on Esc; the quiz asks again */
         } else if (key < 128 && isprint(key) && l + 1 < sizeof input) {
             input[l] = (char)key;
             input[l + 1] = 0;
