@@ -93,7 +93,7 @@ int main(int argc, char **argv)
     player.desc = 0; /* set below: the Su-25 descriptor */
     player.desc = model_desc_by_name("su25");
     player.flags = 1;
-    G->terrain_detail = 9;
+    G->rwr_range = 9;
     G->viewport[2] = 320, G->viewport[3] = 131;
     G->clock = 0x1000;
     g_career.cockpit_speed = 1;
