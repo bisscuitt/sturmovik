@@ -1,0 +1,452 @@
+# Su-25 Stormovik: subsystem map
+
+Reverse-engineering map of `SU25.EXE` (EA 1990, MS C 5.x medium model plus a lot of hand-written asm), built from the Ghidra decompile.
+Function names are in `docs/re/names.tsv` (747 functions and 215 globals; `maybe_` marks unconfirmed ones) and are applied to the Ghidra project, so `build/re/decomp/all.c` carries them.
+
+## 0. Conventions, tooling, Ghidra pitfalls
+
+- **Addresses.** `SSSS:OOOO` is a Ghidra address. The image is loaded at segment 0x1000, so the unpacked-EXE file offset is `0x2340 + (SSSS-0x1000)*16 + OOOO`, and the `build/re/img.bin` offset is `(SSSS-0x1000)*16 + OOOO`. The world agent's formula `0x2180 + (SSSS-0x1000+0x1C)*16` is the same thing (0x2180 + 0x1c0 = 0x2340). DGROUP DS:0 is at file offset 0x340b0.
+- **Globals.** `DS:xxxx` is a true DGROUP offset (DGROUP = Ghidra seg 0x41d7 = img offset 0x31d70). In `all.c`, unnamed `DAT_41db_XXXX` / `s_..._41db_XXXX` are at **DS:XXXX+0x40**, because Ghidra split a block at 41db. Bare numeric constants in the decompile and `[0x....]` operands in `listing.txt` are already true offsets.
+- **Ghidra near-call bug (fixed).** Ghidra 11.0.3's real-mode SLEIGH computes near CALL/JMP targets inside the instruction's 64 KB *linear* page instead of CS. In segments that straddle a 64 KB boundary (1ec0 crosses 0x20000; 2f5e crosses 0x30000), those calls landed 64 KB away. That created bogus functions such as `FUN_1ec0_174f` (really 2f5e:0d6f) and `FUN_3f4f_00f2` (really 2f5e:0002).
+  - `tools/ghidra/FixNearCalls.py` adds override references for the 21 affected sites, creates the real callees, removes 10 bogus functions, and clears the far-data segments 3ab9..41d6 that Ghidra had disassembled.
+  - Still wrong: the switch at 2f5e:044e (inside `expand_report_template` 2f5e:0415). Ghidra read its jump table from the wrong page, so read that switch from the raw bytes.
+- **Pipeline** (each step is a headless post-script; run them in this order on the project):
+  1. `FixNearCalls.py`
+  2. `ApplyNames.py docs/re/names.tsv`
+  3. `ExportDecomp.py build/re/decomp`
+  4. `DumpGraph.py build/re/decomp`, which writes `calls.tsv` (caller→callee), `dataref.tsv` (function → true DS offset) and `listing.txt` (flat disassembly).
+- **Decompile failures.** These five do not decompile: `game_main` 1068:0006, `ai_think` 1068:472a, 1068:8074, `player_take_hit` 1068:d901 and `kbd_isr` 33da:0056. Read their asm in `listing.txt`. `sound_update_frame` 3402:059d decompiles, but the output is wrong.
+- **Calling conventions.** Most code is cdecl far, with arguments at [bp+6]. The asm libraries (1ec0 graphics, 2cc5, 3940) are often Pascal, so Ghidra shows their arguments in reverse.
+
+## 1. Segment map
+
+| seg | size | module | contents |
+|---|---|---|---|
+| 1000 | 0x660 | MSC runtime | crt0, exit, setargv, long math, stricmp/strupr/memmove, int86, dos alloc. A stripped MSC 5.x runtime with no stdio, malloc or printf. |
+| 1066 | 0x26 | main.c | `main(argc,argv)` calls `game_main` |
+| 1068 | 0xe57a | game (C) | `game_main` and the sim loop; player weapons, projectiles, explosions, smoke, decoys, eject; HUD, cockpit; AI scheduler and behaviours; mission/scenario loader; briefing/debrief glue; damage effects |
+| 1ec0 | 0xcbe0 | engine lib (asm+C) | video modes and pages, 2D primitives, polygon fill, heaps, trig/atan/sqrt/RNG, matrices, the entire 3D renderer, model loader/compiler, world grid |
+| 2b7e | 0x424 | fonts | DeluxeFont loader, 4x6 glyph cache, font select |
+| 2bc0, 2c29 | | text render | 4x6 and proportional text blitters, per-mode |
+| 2c67 | 0x460 | blit | `blit_rect` between bitmap descriptors |
+| 2cad, 2cbc | | Tandy | video-RAM setup |
+| 2cc5 (+2d3d, 2d51, 2d5a in Ghidra) | ~0x900 | EA asm lib | keyboard front end, 32-bit math, sprintf/itoa, palette, CPU benchmark, MCB tricks, mouse glue, driver-call thunk, joystick, fatal exit |
+| 2d2c | | | vector helper |
+| 2d62 | 0xba0 | in-flight menu | pull-down menu bar, popups, About box |
+| 2e1c | 0x470 | world | per-cell neighbour lists of tall objects (obstacle height) |
+| 2e63 | | | load a whole DOS file |
+| 2e74 | 0xd7 | DOS file I/O | open/creat/read/write/lseek/close/unlink/size |
+| 2e81 | 0x214 | player aircraft | `fm_create`/`fm_update` wrapper |
+| 2ea2 | 0xbc0 | resources/errors | archive loads, PIC loads, palette.2, disk-swap prompts, popups, fatal error screens |
+| 2f5e | 0x3888 | front end | title, copy protection, roster, Pravda, mission select, briefing/debrief text engine, map, weapons loadout, scoring/medals |
+| 32e6 | 0xf40 | collision | segment vs world/objects, height map |
+| 33da | 0x282 | keyboard | INT 9 handler and scancode ring |
+| 3402 | 0xb48 | sound | `*.drv` loader and call interface, music, sfx wrappers, per-frame sound state |
+| 34b6 | 0x3770 | flight and damage model | su25.fmd/.fme, per-frame dynamics, damage, "CANNON DAMAGED" messages |
+| 382d | 0x2a9 | timer | INT 8 at 256 Hz, frame pacing, screen shake |
+| 3857 | 0x68a | config | su25.cfg (incl. pilot roster), argv options, hardware defaults |
+| 38bf | 0x670 | models/effects | built-in model table load (3bed:0000), blinking lights, effect pool |
+| 3926 | 0x1a1 | mouse | INT 33h, mouse→stick |
+| 3940 | 0x16b0 | files | INT 24 handler, EALIB archives, LZSS, PXPK decode, findfirst |
+| 3aab | 0xe0 | AdLib detect | OPL timer test |
+| 3ab9..41b3 | | far data | atan table 3ab9:0003; sin table 3af9:0005 (721 words, Q14, quarter wave in 1/8 deg); damage strings 3bc8; built-in model descriptor table 3bed:0000; model data (e.g. "eject2" at 41b3) |
+| 41d7 | 0xef50+ | DGROUP | data, BSS from DS:b268 (0x3708 bytes zeroed by crt0), stack |
+
+**Runtime vs game.** Only seg 1000 is the Microsoft runtime. 2cc5/2e74/3940/33da/382d/3926 and most of 1ec0 are EA's in-house assembly library (shared with other EA titles of the time). Everything else is game C code.
+
+## 2. Game flow (`game_main` 1068:0006, asm only)
+
+```
+crt0 1000:0018 -> main 1066:000e -> game_main 1068:0006
+init (order approximate):  dos_free_paragraphs 1ec0:36b8 -> DS:bab9 (mem_init 1ec0:364c takes the largest DOS block, far heap DS:066c); srand; detect_video_adapter 1ec0:350e
+       open_main_archive 2ea2:04a0 (SU25.0, "DISK ONE"); parse_config_and_args 3857:0302
+       memory check per video mode (fatal msg 0x140); gfx_init_mode 1ec0:000a(DS:015c)
+       control device 2ea2:0a51(DS:d956); fonts 2b7e:03d5/0004; load_palette 2ea2:0472 (palette.2)
+       sound_init 3402:0002 + music; load_strings_bin 2f5e:0cfd; kbd_install 33da:000e; timer_install 382d:0008
+front: if DS:00d8 maybe_title_sequence 2f5e:2c44; if DS:00d9 copy_protection_quiz 2f5e:2574 (fail -> back to title)
+  loop: roster_screen 2f5e:2266 (if no active pilot) -> Pravda 2f5e:1cf1 -> mission_select_screen 2f5e:111e (scenario.bin)
+setup: game_clock_reset 1068:ae00; pools (projectiles, explosions, smoke, decoys, eject);
+       mission_init 1068:aad5 -> mission_load_world 7e8e -> load_scenario_file 81d2 (199N.w, then the mission .S)
+       world grid build 1ec0:b80a/4c71/54dd; time of day 1068:ac81; render ctx 1068:154e
+       mission_briefing 1068:7494 (calls mission code hook +0; Esc -> cleanup 173b -> mission select)
+       player_aircraft_create 2e81:0007 (su25.fmd); cockpit_load 1068:c6aa (*.msk, cp_frg*.pic); hud_init 1068:b0c0
+SIM LOOP:
+  game_clock_tick 1068:ae28        exit when clock DS:e67d > DS:cd88 (mission end time; Ctrl-Q or the menu sets it to 0)
+  input: autorepeat fire DS:0104/0105, key queue 1068:dca5, kbd_get_key_nowait 2cc5:000b -> big key switch (sec. 6)
+         joystick 2d3d:007d -> stick DS:d95c/d95e (mouse ISR and keyboard nudges write the same)
+  player_aircraft_update 2e81:00bc -> fm_update 34b6:1005   (player flight + damage model)
+  player shadow object DS:0120 = player x,z,heading, y=0
+  ai_scheduler_tick 1068:4634; damage_effects_tick 1068:dcbf; 1068:9720;
+  player_detection_update 1068:a13f; waypoint_reached_check 1068:771a; enemy_intercept_dispatch 1068:a360; blink lights 38bf:016e
+  camera by view mode DS:d970 (jump table at 1068:11b4) -> camera pos DS:cd8a/8e/92, angles DS:cd96/98/9a
+  activate objects near camera 1068:9e9e; camera matrix 1ec0:b174
+  render_view 1ec0:3e5a (3D; targeting callback 1068:2d2f)
+  draw_hud 1068:b1ae; cockpit 1068:d790 / draw_cockpit c7b3 / d748 (order depends on DS:dcf3&2)
+  gfx_copy_page 1ec0:c55b; sound_update_frame 3402:059d; page flip/present 1ec0:052d/0466; frame_wait 382d:028c
+  projectiles 1068:24a4; explosions 39fd; smoke 9aeb; eject e1b2; smoke emitters 9dc4; decoys 93da
+end:   shake_shutdown 382d:01dd; cockpit_free c759; evaluate_mission_end 2f5e:0b48
+       mission_debrief 1068:7529 (mission hook +6 = score) -> score_mission 2f5e:0e2f -> brag/solitude/funeral/Pravda
+       -> roster or mission select
+exit:  config_save 3857:056e (su25.cfg incl. pilots); remove timer/kbd; sound_shutdown; restore video; exit
+```
+
+## 3. Video, 2D and fonts
+
+- **No loadable video driver.** All modes live in the EXE. The mode index is DS:015c (copied from the cfg/argv value DS:ba46): 0 CGA (BIOS 04h), 1 EGA (0Dh, planar, 4 HW pages A000/A200/A400/A600), 4 MCGA/VGA (13h), 5 Tandy (09h). 2 and 3 are unused EGA variants (0Eh, 10h).
+- **Dispatch.** Code switches on the mode by explicit `cmp [015c]` branches and by near jump tables in DS indexed by mode*2:
+
+  | DS table | Purpose |
+  |---|---|
+  | 01e7 | fill rows |
+  | 01f3 | clip/viewport |
+  | 02f0 | pixel |
+  | 045c | hline |
+  | 028a / 0296 / 02a2 | 4x6 text |
+  | 05ca | proportional glyph |
+  | 064a | rect blit |
+  | 0656 | log2 pixels per byte |
+  | 065c | pixel mask |
+  | 017c | caps (bit 1 = HW page flip) |
+
+- **MCGA path (port this first).**
+  - `gfx_init_mode` 1ec0:000a sets 320x200 (DS:0162/0164), stride DS:d985 = 320, row table DS:d995[200] = y*320, and page segments DS:db27[4] with page 0 = A000.
+  - `gfx_alloc_backbuffer` 1ec0:03d7 allocates a 64000-byte far back buffer (DS:db29).
+  - `gfx_set_draw_page` 1ec0:04dc sets the draw segment DS:db25. The game draws to page 1 and `gfx_present` 1ec0:0466 copies to A000 only the rows marked dirty.
+  - Row-state caches DS:db63[200] (this frame) and DS:dc2b[200] (last frame) hold either the solid colour a row was filled with or 0xff/0xd7 for "drawn on". The row fill (1ec0:0c08, `rep stosw`) skips rows that already have that colour.
+  - The palette comes from `palette.2` via 2ea2:0472 and `vga_set_palette256` 2cc5:0205 (vblank wait, 3C8/3C9, values >>2).
+- **Bitmap descriptor** (10 bytes): `{u16 flags, w, h, stride, seg}`. DS:db2f is the draw page and DS:db39 / db43 are copies. It is used by PXPK loads and `blit_rect` 2c67:0004.
+- **Clip and viewport.** `gfx_set_clip` 1ec0:140f(x,y,w,h) sets the clip rect DS:dcf4/dcf6/dcf8/dcfa, the view size DS:d975/d977 and the projection centre DS:d979/d97b. `gfx_reset_clip` is 1ec0:0590.
+- **Primitives (1ec0):**
+  - colour: `gfx_set_color` 1ca1 (dither patterns for 4/16-colour modes)
+  - lines and spans: `gfx_span` 2a30, `gfx_hline` 05a2, `gfx_line` 1d40, `gfx_put_pixel` 28ac
+  - fills: `gfx_fill_rect` 31b8, `gfx_rect_outline` 0633, `gfx_fill_circle` 08e0, fill rows 0a26, `gfx_fill_split_rows` 0d92 (horizon)
+  - polygons: **`gfx_fill_polygon` 14d7(int pts[], n, colour)**, a convex scanline fill and the only polygon filler
+  - blits: `bitmap_blit` c0f5, `bitmap_blit_masked` c2ed, page copy c55b
+  - screen shake: CRTC start-address tweak 1ec0:1404
+- **Fonts (2b7e).**
+  - A `.fnt` file starts with the magic "[DeluxeFont]", then a 0, then type 2 at +0xd. The header at +0xe holds stride (+0x14), height (+0x16) and `u16 xoff[257]` (+0x1c). A 1bpp strip follows at +0x22c. Glyph c spans columns xoff[c]..xoff[c+1]-1.
+  - Font files: prop.fnt 74x9, 4x6.fnt 64x6, CYRILLIC.FNT 100x16. Pointers: DS:dd01 prop, DS:dcfd 4x6, DS:dd05 cyrillic, DS:dd09 current.
+  - `font4x6_build_cache` 2b7e:0004 pre-renders cyr4x6 chars 0x16..0x7f as 6 nibble rows each (seg DS:020e).
+  - `draw_text` 2b7e:031c(x,y,str). Colours: fg DS:0210, bg DS:0211; DS:dcfc enables the background box.
+- **Pictures.** `load_pic_or_die` 2ea2:088f builds "name"+suffix+".pic", where the suffix is "4" for CGA, "2" for MCGA and empty for EGA/Tandy. `pxpk_load` 3940:038f picks a row writer by colour count and mode (0x1648 linear, 0x145e EGA planar, 0x150d CGA dither, 0x15fb MCGA from 16 colours).
+
+## 4. 3D pipeline (1ec0)
+
+- **Angles.** 1/8 degree units (2880 = 360°). `angle_norm` 49c0, `angle_add` 49a6.
+- **Trig and math.**
+  - `sin_q14` 788e and `cos_q14` 78db use the quarter-wave table 3af9:0005 (16383 = 1.0); 7936/794c return the same value in 16.16.
+  - `atan2_angle` 5b56 uses table 3ab9:0003.
+  - `isqrt32` 7a8d; heading and pitch between points 7afc/7b6b/7c35; 2D rotation 79f5.
+- **Matrices.** 3x3 Q14. `matrix_from_angles` 453a(yaw,pitch,roll), mat*mat adbe, mat*vec af61/af51, camera matrix plus inverse aff7.
+- **RNG.** LFSR, seed DS:0796, taps 0xb400. `random(n)` 8f5e returns 0..n-1 by rejection; also rand_bits 8f08, rand16 8f46, rand8 8f52, srand 8ed8.
+- **`render_view` 1ec0:3e5a** (Pascal). Arguments: world, camera xyz s32 (DS:de46/4a/4e), yaw/pitch/roll (DS:de52/54/56), viewport, zoom shift (DS:de5a), draw-record buffer (DS:cd9e, 3000 bytes), view (DS:cd2e, 0x5a bytes) and flags.
+  1. **Projection.** Self-modifying `project_vertex` 8362, patched by 851e: `sx = cx + (x<<zoom)/z`, `sy = cy - (y<<zoom)/z`, so the focal length is 2^zoom (zoom DS:cd9c 6..12). An overflow gives 0x7f00.
+  2. **View setup.** Frustum slopes 64f0; camera matrix 6e18 (DS:de66/de78, aspect factors DS:0690/0694 from 53b0); planes 6f8c.
+  3. **Grid cell.** `world_cell_at` 58a6 from the camera's x/z.
+  4. **Culling.** `cull_object_list` 6cf6 is time-sliced: view+6 is the stride and the start offset is frame & (stride-1). It recurses into groups, re-tests last frame's visible objects from the view cache (view+0xc, 6-byte entries), and always tests up to 5 tracked objects (3c1e, DS:b27c).
+  5. **`cull_object` 6b0f.**
+     - Distance is Manhattan.
+     - LOD = (d+1 <= desc+0xe) - (desc+0x10 < d+1). A result of -1 culls the object, 0 picks the low model (desc+0x12), 1 the high model (desc+0x14).
+     - An optional far callback at desc+0x18 can override.
+     - Then it does the view transform 67bf (14 precision shifts, jump table DS:071a) and the frustum test 65f0.
+  6. **Sort (painter's).** Quicksort c5f0/c652 with compare 6ca1, merged into DS:df2b by 3c5e. Descriptor byte 0 is the layer: values ≥0x80 sort by distance far-to-near; lower values are fixed layers (shadows 0x32 draw first).
+  7. **Horizon.** 7cf6 does a sky/ground split rotated by -roll; pitch between 90 and 270° swaps the two.
+  8. **`draw_object` c6fa.**
+     - It pages in far model data (646f) and builds the object matrix.
+     - It transforms vertices with the model's *compiled x86 code* (model+6) or 86dc/8747. Vertex records are 16 bytes at DS:06c0, with screen xy at +c/+e; 0x7ffe means not yet projected.
+     - `model_reset_poly_flags` 97dd clears every face's side cache (+5) before the walk. Faces are laid out back to back, each `7 + [+6]` bytes long.
+     - **`draw_bsp` 98f7** walks the draw tree that follows the face block in the EXE's data segments (see `docs/formats/pnt.md`). It is called with AX = the node:
+       - **Node byte bit 0 clear: split node** (0x00/0x10/0x18). It runs the visibility test `8f94` on the node itself, then recurses into the children at +3 and +5. When the test is true (carry set) the order is +5 then +3; otherwise +3 then +5, so the far side is drawn first.
+       - **Bit 0 and bit 1 set: list node** (0x03). +1 is a count, followed by that many near pointers to faces. Each face runs `8f94`; if visible, it is dispatched by `type & 7` through **DS:07ae** = {0 polygon 9da4, 1 line a365, 2 point a4b4, 3 sphere a513, 4 disc a5a7, 5/6 none, 7 0x97d1 (lands mid-routine, so unused)}. The polygon path goes to 9e14 (unclipped) or 9ee2 (Sutherland-Hodgman b37e/b498/b5c7), and both end in `gfx_fill_polygon`.
+       - Bit 0 set and bit 1 clear means an empty leaf.
+     - **Visibility test `8f94`** (face or node, BX = record) uses `flags & 0x18`:
+       - 0x00 always draw;
+       - 0x08 never;
+       - 0x10 / 0x18 draw if the side of the *reference face* (pointer at +1) equals 0x10 / 0x18.
+       The reference face's side is computed lazily by the plane test `ac54` and cached in its byte +5 (0 = not yet computed). This matches the PNT agent's "0x10 = cull by ref face plane, 0x08 = inverted".
+     - Face record as the code reads it: +0 type|flags, +1 ref face pointer (near, DS or the model's far segment), +3 colour, +4 fill pattern, +5 runtime side cache, +6 data length, then the primitive data.
+     - An image cache of projected vertices is kept by 97f7/987c.
+  9. **Models.**
+     - `model_load` 4cfb reads `<desc+0x1e>.pnt` via the archive and compiles both LODs with `model_compile` 5c42 into x86 shift-add multiply code.
+     - 5a20 remaps colours for VGA.
+     - Built-in descriptors live in DS (kc135 DS:7894, mig27 DS:849e, su25 DS:9ea0, ...); the far table 3bed:0000 is loaded by 38bf:000a.
+     - The face blocks and draw trees are compiled into the EXE's data segments: DGROUP, and the far segments at file 0x2d000-0x34000. Each block ends with the model's lower-case name. The `.pnt` files supply only vertices, link bytes and per-face 256-colour indices (`docs/formats/pnt.md`).
+- **Structs.**
+  - **Object** (in object seg DS:00ec / DS:de64; 0x18 bytes, or 0x12 if static): +0 descriptor*, +2 flags, +4 next, +6/+a/+e x/y/z s32 (8 fraction bits; y is altitude), +12/14/16 yaw/pitch/roll.
+    - Flags: 1 active, 2 static, 8 queued, 0x10 cacheable, 0x20 group, 0x40 skip once, 0x80 visible last frame, 0x200 no cache, 0x400 objective, 0x800 targetable.
+    - A group object is 0x24 bytes (+18 children, +22 parent).
+  - **Descriptor** (about 0x48 bytes): +0 layer, +2 radius, +4/+6 scaled radius, +8 cache distance, +c position shift, +e cull distance, +10 LOD distance, +12/+14 low/high model, +18 LOD callback, +1e name, +20/22 far data, +26 size, +2a default flags.
+  - **Model header:** +1 vertex count, +2 far pre-draw hook, +6 far compiled transform code, +a BSP root / custom draw, +c polygon count, +d flags, +e polygon records. The PNT file format itself is documented separately (`tools/pnt.py`).
+  - **Draw record** (0x16 bytes, allocated downward from DS:e021): +0 model, +2 next, +4 clip flags, +5 shift, +6/8/a view position, +c distance, +10 cached image, +12 parent, +14 object.
+  - **World** (DS:00e2): +0/+1 sky/ground colours, +4/+6 grid width/height (also DS:00e6/00e8), +8 cells (4 bytes each: object list and extra list), +a object seg, +c global list, +e grid seg. Built by `world_build_grid` 1ec0:b80a and freed by bef6.
+- **Memory.** Paragraph first-fit heaps with a rover.
+  - Block header: +0 tag 0xb used / 0xf free, +2 paragraphs, +4 prev, +6 next, +8 owner, +a 0xabcd, +c 0xeaea.
+  - Far heap DS:066c: `far_alloc` 3747 (bytes → seg), `far_free` 3762, `far_realloc` 377e.
+  - Also an EGA VRAM heap DS:0678 and a near heap DS:0684 (`near_alloc` 37e5, `near_free` 3819).
+
+## 5. World, missions and "scripts"
+
+- **Scenario list.** `scenario.bin` holds 31 records of 0x3c bytes: +00 title, +2d script file name ("recon.s"), +3b campaign mask (1/2/4 = 1991/92/93, 0xff = practice). `mission_select_screen` 2f5e:111e filters it (12 per page) and copies the chosen name to DS:e5c3.
+- **Placement files.** `load_scenario_file` 1068:81d2 parses both the world file `199N.w` (name table DS:0e72[year]) and the mission `.S`. It reads them with 8d66/8d78/8d89.
+  - The header is magic 0x6319, version 0x620.
+  - Then comes a location table of 11-byte records (types 0..8; per-type index DS:b4a8) terminated by 0xFF, then a string table.
+  - **Directives:** 0x83 random variant, 0x84, 0x85 random group (`scen_object_group` 904b), 0x87 name → DS:e59e, 0x88 bounds, 0x89/8a/8b flags.
+  - **Object records** can have prefixes: 0x80 heading, 0x82..0x84 difficulty/variant filters, 0x85..0x8b flags.
+  - **Position kinds:** 0 xyz, 1 xz, 2 random location, 3 per-year, 4/5/6 relative.
+  - **Special types:** -1 player start (DS:b47c, heading DS:0e44), -2 DS:e592, -3 7e34, -4 7699.
+- **Object type table.** 3b78:0002 (file 0x2dac2) holds 3-byte entries {u8 kind, u16 ptr} indexed by object type. It is read by `scen_read_object_type` 1068:8e67 and by 1068:917b.
+  - kind 0: ptr is a single object descriptor (DS near pointer).
+  - kind 1: ptr goes to the caller's first output (the alternate group/class form).
+  - any other kind (e.g. type 2, the "no object" anchor): nothing is created.
+  - Types 0/1 have the special ptrs 0xffff/0xfffe (player start / landing).
+- **Mission overlays: there is no script interpreter. Each `.S` ends with native 8086 code.**
+  - **Loading.** `load_scenario_file(keep_blob, keep_tables, name)` 1068:81d2 reads the trailer blobs `{0x00, u16 len, data}` up to 0xFF. With `keep_blob` set it `far_alloc`s `len` bytes and `far_memcpy`s the blob to offset 0 of the new segment. The far pointer `seg:0000` is stored at **DS:0e80** (the world agent's "DS:0E40" is the Ghidra-label convention, DS:0e80 − 0x40). `mission_code_free` releases it.
+  - **No fixups.** The code is position-independent: it only uses CS-relative data and near jumps/tables.
+  - **Entry table.** The blob starts with `u16 entry[4]`, then cs:0008 (saved game DS), then the mission state bytes at cs:000a...
+  - **ABI.** The EXE does `les bx,[0e80]; mov ax,es:[bx+2k]` and then `call far DX:AX`, with the segment = blob seg.
+    - The calls are MS C cdecl far: the caller pops the arguments, and the result comes back in AX.
+    - On entry DS = game DGROUP. Every entry starts `push bp; mov bp,sp; push si; push di; mov cs:[8],ds; mov ax,cs; mov ds,ax`, then restores DS from cs:[8] before `retf`.
+
+    | entry | called by | arguments ([bp+6]...) | returns | typical body |
+    |---|---|---|---|---|
+    | 0 briefing | `mission_briefing` 1068:7494 | `char far *dst` (0x578-byte buffer), `char *` DS:e3c6, `int variant` (DS:b4a6), `int` random value (`rand16` 1ec0:8f46; the year is pushed before the call and stays on the stack as the next argument), `int year` (DS:e668) | - | stores variant in cs:000a and copies briefing text #variant into dst (`les di,[bp+6]; rep movsb`) |
+    | 1 kill | `mission_notify_kill` 1068:762a | `int target_index` (index into the mission target table DS:e386[5], from `mission_target_index` 7826) | - | sets a state flag (e.g. RECON: target 0 killed → cs:000d=1) |
+    | 2 event | `mission_notify_event` 1068:765e | `int code` | - | counts events, e.g. RECON: code 0x45 → `inc cs:000c`. 0x46 is sent by `mission_debrief` when the pilot died. Other senders: `fire_weapon`, `projectile_detonate`, `ai_behaviour`, `player_aircraft_update`. The exact meaning of 0x45 (a qualifying hit/pass?) is open. |
+    | 3 debrief | `mission_debrief` 1068:7529 | `char far *dst` (0x578-byte buffer), `int landing` (DS:e5f8), `int year` (DS:e668) | `int raw_score` (e.g. 1000 = success, 0 = fail), passed sign-extended to `score_mission` | `jmp cs:[variant*2+tbl]`, branch on the state bytes, copy the matching debrief text, return the score |
+
+  - **No callbacks into the EXE.** A recursive-descent disassembly of all 31 overlays finds only `mov push pop retf cmp jmp jcc(je/jne/jge/jle) rep movsb les inc shl`, plus jump tables `jmp cs:[bx+tbl]`. There are no call/lcall/int instructions and no access to game memory except the caller's buffers. Everything the mission knows arrives as hook arguments.
+  - **Port.** Either hand-port the four entries per mission into data, or (simpler and faithful) write a ~200-line micro-interpreter for exactly that instruction subset, running on a 64 KB copy of the blob. It needs CS=DS=blob, ES:DI = the destination buffer and SS = a small private stack with the arguments pushed. This keeps the user's own `.S` files as the source of truth.
+- **Obstacles.** 2e1c builds per-grid-cell lists of tall objects for terrain/obstacle height (`maybe_query_obstacle_height` 2e1c:033d). Collision is in 32e6 (`maybe_collide_segment_world` 014e: AABB outcodes plus height map).
+
+## 6. Player, flight model, weapons, damage, HUD (1068 + 2e81 + 34b6)
+
+- **Flight model (34b6, 14 KB, mostly unnamed yet).**
+  - `fm_create` 34b6:0042 loads `su25.fmd` (698 bytes). The file *is* the 0x2b8-byte FM state block, mostly 0x20-byte records of 24.8 fixed longs (value/max/min/rate style, e.g. ±120, 100). Far pointer DS:e5fb; the owning object is at +0x29c.
+  - `fm_update` 34b6:1005 (per frame):
+    - dt = clock − [+0x298], minimum 1;
+    - stick via 0ffb (DS:d95c/d95e);
+    - state machine on +0x2a6 (1, 2, 6, 7 = STALL), then nine sub-steps (350a, 2cfa, 35cf, 2b26, 2edf, 03b7, 0561, 2ccb, 03b7);
+    - copies speed to the player brain (DS:e462+0x1a);
+    - returns +0x2a0 (collision object).
+  - Known fields: +0x1a9 thrust, +0x23e G (G = (v*100+0x6400)/100/256), +0x2a6 status.
+  - `fm_handle_key` 00e9 covers throttle 1..5 and +/-, `g` gear, and more.
+  - `.fme` (su25.fme, 576 bytes) holds 16 interpolation curves (0x24 bytes each). 34b6:147d loads it per object, and 34b6:1502 looks a curve up with obj[+0x23f]+1 against obj[+0xed] (probably airspeed; per the fonts/masks agent).
+  - `su25.fmd` is loaded verbatim as the *live player aircraft object*: the far pointer is DS:e5fb (Ghidra label `DAT_41db_e5bb`), and `fm_update` also keeps it at DS:e73e.
+  - The damage model is also here: "CANNON DAMAGED"/"HARDPOINT n DAMAGED" strings in far seg 3bc8 are referenced from 34b6:0fdd/260c.
+- **Player state.**
+  - Player object far pointer DS:011c; brain DS:e462 (+0x1b speed; the HUD shows v*3281/3600).
+  - Alive state DS:d974 (0 flying, 1 crashing, 2 dead); result DS:e3a3 (fate: 0 ok, 1/2 injured, 3..6 killed, 7 missing).
+  - Camera subject DS:bab5.
+- **Clock.** DS:e67f s32 in 1/256 s, DS:e67d seconds, DS:e67b dt (1..128). `T` doubles time (DS:e665).
+- **Weapons.**
+  - Current station DS:e201; defs DS:e1eb[]; counts DS:e203[]; count DS:e1e9; cannon 0x1176. Def+0x21 = guided. Hardpoint offsets DS:0d92+3i.
+  - `fire_weapon` 1068:33dd (Space); next/prev station 339a/3358 (W/Q).
+  - Loadout: `weapons_loadout_screen` 2f5e:3616 (13 weapons; stock DS:3172[w*7+rank], defaults DS:3302[rank]).
+- **Object pools:**
+
+  | Pool | DS address | Count | Stride |
+  |---|---|---|---|
+  | projectiles | b2c4 | 10 | 0x1b |
+  | explosions | b3d1 | 9 | 14 |
+  | smoke | b5e8 | 14 | 12 |
+  | emitters | b5c0 | 2 | 0x14 |
+  | decoys | b586 / b5a2 | | 0x1c |
+  | seat/chute | ba71 / ba75 | | |
+
+- **Countermeasures.** D flare (DS:e22f, decoys IR missiles), F chaff (DS:e230, decoys radar), R/E jammers (DS:e5f9/e5fa).
+- **Damage bytes** (mapping partly guessed): e7f4 oil leak, e7f5/e7f6 each halve stick authority, e7f7 stick jitter, e7f9 jammers, e7e5≥2 HUD off. Applied by `damage_effects_tick` 1068:dcbf; hits are handled by `player_take_hit` d901.
+- **HUD and cockpit.**
+  - `hud_init` b0c0; `draw_hud` b1ae ("SPD:", "G:%d.%d", "<< OBJECTIVE >>"); HUD colour DS:e6d9 (H key).
+  - `cockpit_load` c6aa loads cmp_frg.msk, rwr_frg.msk, hz_frg.msk, frg_m*.msk and cp_frg*.pic, and sets up the gauge windows. The mask layout table is at DS:2d7a (1068:d63a); see `docs/formats/msk.md`. The frg-{cga,ega,tndy,mcga}.bin names are in the string table but the files are unused.
+  - `draw_cockpit` c7b3; Backspace toggles the panel (DS:b276).
+- **In-flight keys.**
+  - Menu and session: Esc opens the menu bar (2d62:068c); Ctrl-C prompts to exit to DOS; Ctrl-P pauses; Ctrl-Q ends the mission; shift-C ejects.
+  - Targeting and navigation: Enter/`a` and `s`/`'` cycle targets; `z`/`Z` select the next/previous waypoint (DS:e447).
+  - Display: `+`/`-` zoom (DS:cd9c); `,`/`.` set terrain detail (DS:e2f9 0..9).
+  - Arrows: with keyboard control they nudge the stick; otherwise they pan the view (shift-arrows always pan; keypad 5 recentres).
+  - Views (DS:d970), set via 1068:1593:
+
+    | Key | View |
+    |---|---|
+    | F1 | 1 cockpit |
+    | F2 | 0xF reverse |
+    | F3 | map (2f5e:1ba8) |
+    | F4 / sF4 | 0xB / 0xC side |
+    | F5 | 0 chase |
+    | sF5 | 0xE front |
+    | F6 | 2 track |
+    | sF6 | 5 orbit |
+    | F7 | 6 player→target |
+    | F8 | 7 target→player |
+    | F9 | 3 overhead |
+    | F10 | 8 target cockpit |
+
+  - Any other key goes to `fm_handle_key`.
+
+## 7. AI (1068)
+
+- **Scheduler.** `ai_scheduler_tick` 1068:4634 keeps a wake-time list (DS:e345). Each brain is at object +0x12/+0x18 (`ai_load_state` 219e / `ai_store_state` 2220, working copy DS:e378, 0x2b bytes). Brain fields: +6 next, +0a wake time, +0c state (2 goto, 4 attack, 7 wreck, 0x15 ...), +20 target.
+- **Behaviours.** `ai_think` 472a (asm only), `ai_behaviour` 51e0 (decompile garbled), `ai_vehicle_move` 6d20, `ai_set_goal_pos` 5b28, `ai_kill_object` 516c.
+- **Threats.** Player detection 1068:a13f (DS:e60b/e614, last-known player position DS:e619) and intercept dispatch a360 (threat counters DS:e60c/e62b/e633[4]).
+- **Mission code hooks** add kill and event behaviour (sec. 5).
+- **Not yet analysed:** SAM/AAA/fighter logic inside 472a/51e0/6d20. This is the largest open area after the FM.
+
+## 8. Front end, career, config (2f5e, 2ea2, 2d62, 3857)
+
+- **su25.cfg** (0xeb bytes, magic 0xbb). Layout:
+  - [1] video, [2] control, [3] sound flags, [4] sound device, [5] detail
+  - [6] cockpit speed DS:e609, [7] DS:010e, [8] easy landings DS:d958, [9] DS:010f, [10] flicker DS:0110
+  - [11..] 4 pilot records of 0x38 bytes (DS:e80e)
+
+  `config_load` 3857:01bf, `config_save` 056e.
+- **Pilot record** (0x38 bytes; current pilot copied into globals):
+
+  | Offset | Field | Global |
+  |---|---|---|
+  | +00 | active | DS:e3a4 |
+  | +01 | name[31] | DS:e3a5 |
+  | +21 | s32 total score | DS:e60f |
+  | +25 | medal bits | DS:e615 |
+  | +26 | win streak | |
+  | +27 | campaigns-won bits | |
+  | +28 | campaign year 0..2 | DS:e668 |
+  | +29 | rank 0..6 | DS:e693 |
+  | +2a | promotion points | |
+  | +2c | custom loadout flag | |
+  | +2d | hardpoints[11] | |
+
+  Death clears the slot. The difficulty tier is DS:e667 = DS:33b2[rank] = {0,0,1,1,2,3,4}.
+- **Options and defaults.** argv/cfg options are in the table DS:344a {name*, byte* target, value}:
+  - video → ba46: cga 0, ega 1, mcga/vga 4, tga 5
+  - control → d956: j 1, k 2, m 3, m2 4
+  - sound → d972: pc 1, adlib 2, tandy 3, cms 4; `quiet` sets d973 = 0
+  - detail → e666: low/med/hi
+  - `simple` sets DS:0111
+
+  The hardware defaults come from `detect_video_adapter` 1ec0:350e (caps DS:de41) and `cpu_benchmark` 2cc5:0246, which also picks detail and cockpit speed.
+- **Scoring.** `score_mission` 2f5e:0e2f: raw points come from mission hook +6, and success is ≥1000. The result is then modified by fate and landing, multiplied by (tier+2)/5 and by DS:2432 {80,100,130}%.
+  - Promotion thresholds DS:2262 {1000,2000,...}; ranks are Jr. Lieutenant..Colonel (strings.bin 110..116).
+  - Medal rules:
+
+    | Bit | Medal | Rule |
+    |---|---|---|
+    | 0x01 | Superior Performance | DS:e7fd != 0 |
+    | 0x10 | Supreme Soviet Medal of Honor | tier ≥4, ≥4000, success |
+    | 0x02 | Soviet Hero's | tier ≥3, ≥3000 |
+    | 0x08 | VVS Special Air Combat | tier ≥2, ≥6 kills |
+    | 0x04 | Aviation | tier != 0, >5 kills |
+
+- **Text.** strings.bin is NUL-separated: entry n is found by skipping n NULs. `strings_bin_get_copy` 2f5e:0d6f returns entry n. The report/template engine is 2f5e:003f/0415/1dfd (control codes 0..0x14, word wrap, PgUp/PgDn).
+- **Screens.**
+  - title 2c44; roster 2266 (Up/Down, Enter, +/- rank, D delete, L/S load/save)
+  - Pravda 1591 (date, weather, 4 news, campaign story); map 1ba8
+  - funeral/brag/solitude/square (2f5e:10bc..10e5)
+- **In-flight menu bar** 2d62:00d0: 5 menus (DS:106e count, DS:1070 0x18-byte descriptors): ?, SOUND, CONTROL, VIEW, SIM. Popups use 2ea2:0553/05fa/0648.
+- **Disk swap and errors.**
+  - 2ea2:06d2 shows "Please insert %s" and is used as a callback by the EALIB opener.
+  - Fatal error screens: 0773 INTERNAL ERROR, 07a6 OUT OF MEMORY, 07bb DISK ERROR.
+  - `fatal_exit` 2d5a:000e.
+
+## 9. Sound (3402, 3aab)
+
+- **Driver loading.** `sound_init` 3402:0002 loads `DS:2c7a[dev]` (ibmdrive/adldrive/tnddrive/cmsdrive.drv) from the archive. Its header is u16 size, u16 hdrlen. The entry point is far `seg+((hdrlen+15)>>4):0000`, stored at DS:b8c4.
+- **Calls.** All calls go through `call_driver_far` 2cc5:060f(fnptr, fn, a, b, c), which pushes flags because the driver returns with iret. The driver dispatches `fn<0x20` through a near table at file offset 0x35.
+
+  | fn | Purpose |
+  |---|---|
+  | 0x00 | play sfx id |
+  | 0x06 | tick (called from the INT 8 ISR at 256 Hz) |
+  | 0x08 / 0x0a | off/mute |
+  | 0x0c | on |
+  | 0x12 | init |
+  | 0x16 | play song (far pointer) |
+  | 0x18 | stop song |
+  | 0x1e | AdLib delay |
+
+- **Music.** `*russi.sng` (DS:2cb6[dev]); Tandy uses cmsrussi. Loaded by 3402:0138, played by 01ba, stopped by 017d.
+- **Sfx.** Wrappers 3402:0378..0580 use ids 0, 1, 6, 7, 9, 0x0e, 0x0f, 0x10, 0x12, 0x15, 0x16, 0x18. `sound_update_frame` 059d runs the engine/warning state machine (DS:b8b6..b8ca).
+- **Port plan.** Emulate the driver API in C: fn 0 plays an sfx, fns 0x16/0x18 handle the song, fn 6 ticks the sequencer. Play `adlrussi.sng` through an OPL emulator by reimplementing `adldrive.drv`'s sequencer, which needs its own disassembly.
+
+## 10. Input and timer
+
+- **Keyboard.** `kbd_install` 33da:000e installs a custom INT 9.
+  - The ISR 33da:0056 puts scancodes into a 64-byte ring DS:282c (read pointer DS:28fb). It chains to the BIOS only when cs:00d3 bit 0 is set.
+  - `kbd_read_key` 015d tracks E0/E1 prefixes, key-down state DS:287a[128] and ASCII via DS:000a/008a. Modifiers are DS:2872 shift, 2873 alt, 2874 ctrl.
+  - The front end `kbd_get_key_nowait` 2cc5:000b returns `scan<<8 | ctrl:1 | shift:2` for F-keys/arrows/keypad and ASCII otherwise. `kbd_get_key` 007c blocks.
+- **Joystick.** Port 0x201. `joy_detect` 2d3d:000a captures the centre position (auto-calibration). `joy_read_axes` 007d computes (raw−centre)*128/centre with a ±5 deadzone. Buttons are polled every 4 timer ticks into the edge counters DS:0104/0105. JTUNER.EXE is not used.
+- **Mouse.** 3926:0006 resets INT 33 and installs a handler. The callback 0162 maps it to the stick: DS:d95c = x−110, DS:d95e = y−110.
+- **Timer.** `timer_install` 382d:0008 sets INT 8 → 382d:0080 with PIT divisor 0x1233 (about 256 Hz).
+  - The ISR increments DS:30d0 (frame ticks) and DS:e605 (u32), calls `sound_tick`, runs the shake every 8 ticks and the joystick buttons every 4, and chains to the BIOS at 18.2 Hz.
+  - `frame_wait_min_ticks` 028c caps the frame rate at 5 ticks (about 51 fps) on page-flip hardware.
+  - The game clock DS:e67f is derived from the BIOS ticks and this counter in `game_clock_tick` 1068:ae28.
+
+## 11. Files (3940, 2e74, 2ea2)
+
+- **EALIB.** `ealib_init` 3940:00b0 sets up the archive list (DS:e947, 0x1c-byte entries) and the "*.ext"→archive map (DS:e941, 0xe-byte entries). The map is `*.fnt`, `*.drv`, `*.sng`, `*.msk`, `*.pic`, ... → SU25.0..6.
+  - `ealib_find` 0962 tries drives from A: and prompts for disk swaps. 0a78 opens an archive and checks the "EALIB" magic.
+  - Loads are 0151/016b; method 1 = LZSS 1141.
+  - `archive_load_or_die` 2ea2:0820 is the game-level loader.
+- **PXPK.** `pxpk_load` 3940:038f, decoded by 12b1.
+- **DOS wrappers.** 2e74:0000..00b2. `load_dos_file` 2e63 tries loose files before the archive (e.g. `fm_load_file`).
+
+## 12. Copy protection
+
+- **Check.** `copy_protection_quiz` 2f5e:2574 is called once from `game_main`, right after the title, only if DS:00d9 is set and DS:282a (passed) is 0.
+  1. Loads `strings2.bin` (DS:b8a6).
+  2. Picks r = `random(0x9f)`.
+  3. Shows entry 2r+2 (transliterated Russian in CYRILLIC.FNT's ASCII encoding).
+  4. Reads a line and compares it with `stricmp` against entry 2r+1, the English word, copied by plain far→near strcpy 2f5e:0002 with no encoding.
+  5. Three misses mean `fatal_exit(strings.bin[133])`.
+- **strings2.bin layout.** A leading NUL, then `english\0russian\0` pairs sorted by English ("abandon"/"QPLJOUT^" ... "zone"/"IiOA"; 175 pairs, of which only the first 159 can be asked). So the answer to a displayed word is simply the entry before it:
+  `d=open('strings2.bin','rb').read().split(b'\0'); ans={d[i+1]:d[i] for i in range(1,len(d)-1,2)}`
+- **Patch** (`tools/patch_protection.py IN_UNP.EXE OUT.EXE [--mode skip|any]`, which checks the original bytes):
+
+  | mode | Ghidra | file offset (unpacked) | bytes | effect |
+  |---|---|---|---|---|
+  | `skip` (default) | 2f5e:2582 | **0x23ea2** | `74 06` → `90 90` | the quiz never shows; the function returns 1. Nothing else reads DS:282a |
+  | `any` | 2f5e:26dc | **0x23ffc** | `75 0f` → `90 90` | the quiz shows; any non-empty answer passes first time |
+
+## 13. Key globals (true DS offsets)
+
+| DS | meaning |
+|---|---|
+| 015c | video mode index (0 CGA, 1 EGA, 4 MCGA, 5 Tandy); ba46 = configured value |
+| d956 / d972 / d973 | control device / sound device / sound enable bits |
+| e666 / e667 / e668 | detail / difficulty tier / campaign year |
+| 00e2, 00ec | world struct, object segment |
+| 011c, e462, e5fb | player object far pointer, player brain, player FM block far pointer |
+| d95c / d95e | stick x/y (joystick, mouse or keyboard) |
+| d970 | view mode; cd2e view ctx; cd8a.. camera pos; cd96.. camera angles; cd9c zoom |
+| e67f / e67d / e67b | game clock (1/256 s), seconds, dt |
+| cd88 | mission end time (0 = end now) |
+| e3a3 / d974 | fate / alive state |
+| e5c3 | selected mission file name |
+| 0e80 | far pointer to the mission code blob |
+| e201 / e203 / e1eb | weapon station / counts / defs |
+| db25 / db27[4] / db29 / d995 / db63 | draw seg / page segs / MCGA back buffer / row table / row cache |
+| dcf4..dcfa, d975..d97b | clip rect, view size/centre |
+| 066c / 0678 / 0684 | far / EGA-VRAM / near heap |
+| 30d0 / e605 | timer frame ticks / tick counter |
+| 282c / 287a / 2872 | key ring / key-down table / modifiers |
+| 282a | copy protection passed |
+
+## 14. Porting priorities
+
+1. **Platform layer.** 320x200 8-bit framebuffer = the MCGA path (mode 4 only): palette.2, the bitmap descriptor, the row-dirty present (or just a full blit), 256 Hz tick + game clock, keyboard → `kbd_get_key_nowait` codes, stick DS:d95c/d95e semantics from mouse/joystick.
+2. **Assets.** EALIB/LZSS/PXPK (done in Python), DeluxeFont `.fnt`, `.msk`, `frg-mcga.bin`, `strings.bin`, `scenario.bin`, `su25.cfg` (including the pilot records).
+3. **2D and front end.** `draw_text`, `gfx_fill_rect`, `blit_rect`, popups, the report/template engine (2f5e:0415, read its switch from the raw bytes), then title → roster → Pravda → mission select → briefing. Mostly deterministic, so screenshot diffs against DOSBox work well here.
+4. **3D renderer.** Q14 trig tables (copy them from 3af9/3ab9), `matrix_from_angles`, the projection with 2^zoom focal length, Manhattan LOD/cull, layer + distance painter's sort, the horizon split, BSP polygon walk, Sutherland-Hodgman clip, `gfx_fill_polygon`. The model compiler can be replaced by a plain transform loop.
+5. **World and mission loader.** The 199N.w/.S placement format (1068:81d2). Then run the mission overlays with a micro-interpreter for their 14-instruction subset, or hand-port them (sec. 5).
+6. **Flight model** (34b6): needs a dedicated pass. Map the su25.fmd fields and the nine `fm_update` sub-steps.
+7. **Weapons, damage, AI, sound driver emulation** (adldrive.drv + .sng sequencer).
+
+## 15. Open questions
+
+- The flight model internals (34b6: 1005's sub-steps, fmd record semantics, the .fme format, damage tables). This is the biggest gap.
+- AI behaviour code: 1068:472a/51e0/6d20 (asm or garbled decompile). SAM/AAA/fighter logic.
+- Mission overlays: the exact meaning of event 0x45 (and any other event codes), the meaning of briefing argument 2 (DS:e3c6), and how the target table DS:e386 relates to the 0x86 slot attribute. The ABI itself is settled (sec. 5).
+- Sound driver internals and fns 8/0xa/0xc; the sfx id → sound mapping; the .sng format.
+- Polygon types 1..4 in `draw_bsp` (handlers 1ec0:a365..a5a7), the internals of `gfx_fill_polygon`, and the argument order of `gfx_line` 1d40 and the horizon 7cf6.
+- The exact *.msk mask blit path (probably `blit_rect` with mask bitmaps) and the MCGA present routine details.
+- Globals DS:e3c4/e3c5/e7fd/010e/010f; Ctrl-R; the DS:00dd=0 path in `game_main`.
+- 260 functions are still `FUN_*`, mostly in 1068 (gauges 19f0..2064, cfe7, d16f) and 34b6.

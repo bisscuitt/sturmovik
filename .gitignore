@@ -1,0 +1,6 @@
+# Original game data is EA copyright — never commit it
+su25/
+build/
+*.pyc
+__pycache__/
+.omc/

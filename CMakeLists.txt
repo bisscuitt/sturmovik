@@ -1,0 +1,19 @@
+cmake_minimum_required(VERSION 3.20)
+project(sturmovik C)
+
+set(CMAKE_C_STANDARD 17)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+find_package(SDL3 REQUIRED CONFIG)
+
+add_executable(sturmovik
+    src/main.c
+    src/ealib.c
+    src/pic.c
+    src/font.c
+    src/screens.c
+    src/platform_sdl.c
+)
+target_compile_options(sturmovik PRIVATE -Wall -Wextra -Wno-unused-parameter)
+target_link_libraries(sturmovik PRIVATE SDL3::SDL3 m)

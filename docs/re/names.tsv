@@ -1,0 +1,965 @@
+# Su-25 Stormovik (SU25_UNP.EXE) names. address<TAB>name<TAB>comment.
+# SSSS:OOOO = Ghidra segment:offset (image loaded at 0x1000; file offset = 0x2340 + (SSSS-0x1000)*16 + OOOO).
+# DS:xxxx = true DGROUP offset (DGROUP = Ghidra seg 41d7). maybe_ = unconfirmed. Apply with tools/ghidra/ApplyNames.py.
+1000:0000	__chkstk	MSC stack probe: AX=frame size, compares against STKHQQ (DS:0046)
+1000:0018	__astart	MSC crt0 entry: DOS version check, set SS:SP in DGROUP, zero BSS DS:b268..+3708, setargv, main(argc,argv,envp), exit
+1000:00d8	maybe___cinit_vectors	save INT 0 vector, install divide-error handler (crt0)
+1000:00f9	exit	run atexit/onexit tables, _nullcheck, close handles 5..19, restore vectors, INT 21h/4Ch
+1000:0145	maybe___ctermsub	restore saved interrupt vector (crt0)
+1000:0151	__initterm	call far function pointers in [SI,DI) in reverse order
+1000:0164	__FF_MSGBANNER	write run-time error banner (messages 0xfc,0xff)
+1000:017e	__setargv	parse PSP command tail into argc/argv on the stack
+1000:0240	__aFlshr	DX:AX >>= CL (signed)
+1000:0278	__nullcheck	checksum DS:0000..0041, "null pointer assignment" (R6001) if changed
+1000:029e	__NMSG_TEXT	find runtime message by number
+1000:02c9	__NMSG_WRITE	write runtime message to stderr
+1000:02f4	tolower	via _ctype table DS:b09f
+1000:030c	int86	build "int N; retf" on stack (special-cases 25h/26h)
+1000:0394	maybe___dosretax	CF set -> __dosmaperr, return -1 / else 0
+1000:03ac	maybe___dosret_err	jump to __dosmaperr
+1000:03b2	__dosmaperr	map DOS error AL to errno (DS:00a4 _doserrno, table DS:b1a0)
+1000:03e0	stricmp	case-insensitive compare (strcmpi)
+1000:0422	strupr	uppercase in place
+1000:0444	memmove	overlap-safe copy (word moves)
+1000:048c	abs	int abs
+1000:04a2	_dos_allocmem	INT 21h/48h (paragraphs, &seg)
+1000:04ba	_dos_freemem	INT 21h/49h
+1000:04c8	__aFldiv	signed 32-bit divide
+1000:0564	__aFlmul	32-bit multiply
+1000:0598	__aFlshl	DX:AX <<= CL
+1000:05a4	__aFNalmul	*plong *= long
+1000:05c8	__aFNalshl	*plong <<= n
+1000:05ea	__aFNalshr	*plong >>= n (signed)
+1000:060c	__aFuldiv	unsigned 32-bit divide
+1066:000e	main	main(argc, argv): game_main(argc, argv)
+1068:0006	game_main	whole game flow: init, title/protection, roster/career menus, briefing, mission init, per-frame sim loop (key switch + view switch), debrief, shutdown
+1068:1504	overhead_zoom_step	F9-view (overhead) altitude step 250/1000/2500/5000 depending on current DS:b268
+1068:154e	alloc_render_context	1ec0:5542 on DS:cd2e (camera/viewport struct), OOM fatal on failure
+1068:157c	free_render_context	1ec0:55e3(DS:cd2e)
+1068:1586	set_view_mode_thunk	called from in-flight menu 2d62:068c
+1068:1593	set_view_mode	DS:d970=mode (1 cockpit,2 track,3 overhead,6/7 target views need target,8 target cockpit...), sets DS:d95b cockpit-HUD flag, resets camera DS:cd2e
+1068:16fc	kbd_stick_nudge	keyboard flight control: DS:d95c/d95e += (dx,dy), clamp +-110
+1068:173b	mission_cleanup	frees all pools/objects/sound after a mission
+1068:214f	obj_brain_ptr	object -> its AI/brain block (obj+0x12 if flags&2 else obj+0x18)
+1068:2180	obj_class_ptr	*(obj_brain_ptr(obj)) = class/type def ptr
+1068:219e	ai_load_state	copy object brain block to working globals DS:e378.. (0x2b bytes) and obj header to DS:e360
+1068:2220	ai_store_state	write working globals DS:e378/e360 back to object
+1068:2261	sched_insert	insert brain block into time-sorted wake list (key +0x0a = wake time)
+1068:22c6	projectile_pool_init	create 10 projectile objects (model 0xa9e4) in pool DS:b2c4..b3b7 (stride 0x1b)
+1068:2316	projectile_pool_clear	free all live projectiles
+1068:2334	launch_weapon	find free projectile slot, init from weapon def and launcher, returns success
+1068:2463	projectile_free	release projectile slot, clear refs DS:0124/0126
+1068:24a4	projectiles_update_all	per-frame: update each live projectile, count in DS:e1e7
+1068:24d7	projectile_update	guidance/ballistics, proximity/impact test, detonation (calls a759, 389f)
+1068:28f2	maybe_weapon_hit_probability	seeker/range evaluation vs target, uses jammer flags DS:e5f9/e5fa
+1068:2d2f	target_designate_cb	render callback (from 1ec0:3e8f) with visible-object list: keeps/cycles locked target DS:0118
+1068:2e76	maybe_collect_target_candidates	builds candidate list for target cycling
+1068:2ebb	maybe_target_on_screen	project candidate to screen, test inside view
+1068:2f7f	draw_target_bracket	draw designator box corners
+1068:30a7	draw_target_designator	box + hit-probability DS:e6df (0..100) for current weapon
+1068:3190	target_pick_first	choose first candidate as target
+1068:3215	target_pick_alt	choose candidate (air/alt mode DS:0116)
+1068:32a3	target_pick_next	cycle to next candidate after current
+1068:334a	weapon_select_update	DS:e1e5 = weapon def of selected station DS:e201
+1068:3358	weapon_select_prev	key Q/q: previous non-empty station
+1068:339a	weapon_select_next	key W/w: next non-empty station
+1068:33dd	fire_weapon	key Space: fire cannon (def 0x1176, decrement rounds) or release store from selected station
+1068:3652	jammer_break_locks	when jammer switched on, missiles tracking player lose lock (via 6ab6)
+1068:36a2	decoy_missiles	flare/chaff: missiles tracking player with matching seeker type may switch to decoy
+1068:37b5	maybe_project_to_screen	1ec0:591f wrapper
+1068:3816	player_explode	spawn explosion at player position
+1068:3840	explosion_pool_init	9 explosion objects (model 0x547a), pool DS:b3d1..b450 stride 14
+1068:387e	explosion_pool_clear	
+1068:389f	spawn_explosion	take free explosion slot at position, expiry time
+1068:39a5	explosion_end	deactivate; optionally start smoke emitter (9d23)
+1068:39fd	explosions_update	per-frame expiry of explosions vs clock DS:e67f
+1068:4234	world_create_object	create object from class/template (wraps 1ec0:4a8e/4afe/4c02/4c3c), schedules its brain
+1068:4336	maybe_ai_init_brain	init brain block for new AI object
+1068:4478	ai_sched_commit	re-link rescheduled brains into wake list DS:e345
+1068:454a	ai_wake_object	put object brain in wake list now (called from renderer/proximity)
+1068:4634	ai_scheduler_tick	per-frame: pop all brains whose wake time<=clock, ai_load_state, think (472a), store, reschedule
+1068:472a	ai_think	per-object AI step (calls 51e0 behaviour, 6d20 movement); asm-only
+1068:5104	ai_set_wake_delay	set brain wake time = now + n
+1068:516c	ai_kill_object	remove/destroy AI object from schedule
+1068:51e0	ai_behaviour	big AI state machine (decompile garbled)
+1068:5b28	ai_set_goal_pos	set destination/goal position for AI (copies 12-byte xyz)
+1068:6ab6	weapon_can_lock	seeker/lock test weapon def vs target (aspect, range, jammers)
+1068:6d20	ai_vehicle_move	AI movement/steering per tick
+1068:73c0	maybe_update_threat_counters	threat/detection bookkeeping DS:e61f..e635
+1068:7494	mission_briefing	call mission code hook +0 to generate briefing text (0x578 buf), show text box 2f5e:0126
+1068:7529	mission_debrief	end-of-mission: evaluate result DS:e3a3, funeral (2f5e:10d4) if dead, debrief/pravda/medal screens
+1068:762a	mission_notify_kill	if object is in mission target table DS:e386[5], call mission code hook +2(index)
+1068:765e	mission_notify_event	call mission code hook +4(event code, e.g. 0x45, 0x46)
+1068:76ee	waypoint_next	key z: DS:e447 = next waypoint
+1068:7707	waypoint_prev	key Z: DS:e447 = previous waypoint
+1068:771a	waypoint_reached_check	every 3s: DS:0e86=1 if player within range of waypoint DS:e3d7[DS:e447] (12-byte xyz)
+1068:7826	mission_target_index	index of object in mission target table DS:e386[5] or -1
+1068:7e8e	mission_load_world	create player object (DS:011c), load NNNN.w world file (DS:0e72[year]) and mission file (DS:e5c3), place player at start
+1068:81d2	load_scenario_file	parse binary .w/.s placement file (magic 0x6319 ver 0x620): location tables, strings, object records with 0x80-0x8b modifier opcodes
+1068:8d31	scenario_free_tables	free location table DS:0e78 and string table DS:0e7c
+1068:8d54	mission_code_free	free mission native-code segment DS:0e80
+1068:8d66	scen_read_byte	read u8 from scenario stream DS:b4a8
+1068:8d78	scen_read_word	read u16 from scenario stream
+1068:8d89	scen_read_dword	read u32 from scenario stream
+1068:8e67	scen_read_object_type	read object class ref
+1068:904b	scen_object_group	opcode 0x85: spawn random group
+1068:91f2	decoy_pool_init	2 decoy objects (model 0x5112) DS:b5a2/b586 stride 0x1c, clear jammers DS:e5f9/e5fa
+1068:925b	spawn_decoy	launch flare(1)/chaff(2) object at player, side offset angle
+1068:93da	decoys_update	per-frame decoy motion/expiry
+1068:9651	drop_flare	key D/d: if DS:e22f>0 spawn decoy type1, decoy IR missiles
+1068:9695	drop_chaff	key F/f: if DS:e230>0 spawn decoy type2, decoy radar missiles
+1068:96d8	toggle_jammer_b	key E/e: toggle DS:e5fa unless DS:e7f9 (jammers damaged)
+1068:96fc	toggle_jammer_a	key R/r: toggle DS:e5f9 unless DS:e7f9 (jammers damaged)
+1068:9720	maybe_update_player_signature	once per second, depends on altitude (obj+0x0b) and jammers
+1068:97ac	dist_xz	distance between two (x,z) 32-bit points
+1068:97e8	player_death_finalize	DS:d974=2, explosion, hide player, mission end in 4s (DS:cd88)
+1068:9862	player_crash_begin	DS:d974=1, player brain -> falling-wreck state 7
+1068:98e1	player_wreck_update	FM disabled (DS:d974!=0): run wreck AI until it hits ground
+1068:9968	smoke_pool_init	14 smoke puff objects (model 0x99fe) DS:b5e8.. stride 12
+1068:99ac	smoke_pool_clear	
+1068:99ce	spawn_smoke_puff	
+1068:9ace	smoke_puff_free	
+1068:9aeb	smoke_update	per-frame smoke puff rise/expiry
+1068:9ce4	smoke_emitters_reset	2 emitters DS:b5c0..b5d4 stride 0x14
+1068:9d01	smoke_emitters_clear	
+1068:9d23	start_smoke_emitter	at wreck position
+1068:9db9	smoke_emitter_stop	
+1068:9dc4	smoke_emitters_update	emit puff every 3 s until expiry
+1068:9e16	maybe_shadow_pool_init	5 objects model 0xa4a2 at DS:b6ae
+1068:9e9e	maybe_activate_near_camera	scan world objects near camera xz, wake their AI (454a)
+1068:a0f8	player_detected_test	is player visible/detected by enemies
+1068:a13f	player_detection_update	every 2s: detection state DS:e60b/e614, last known pos DS:e619
+1068:a360	enemy_intercept_dispatch	periodically scramble/vector enemy fighters to player (difficulty caps DS:1e24)
+1068:a759	projectile_detonate	impact damage to objects/player (d901), kill scoring, sounds
+1068:aa92	maybe_init_difficulty_flags	
+1068:aad5	mission_init	seed RNG, reset mission state, create world, load world+mission, fuel/time params from DS:1dfa table
+1068:ac81	apply_time_of_day	night/dusk settings from DS:e669 (sky colours DS:00e2/00e3)
+1068:ad02	apply_detail_level	draw distance 0x7f/0xff from DS:e666
+1068:ad42	maybe_init_mission_stats	
+1068:ae00	game_clock_reset	DS:e67b/e67d/e67f=0
+1068:ae28	game_clock_tick	dt=(ticks-last)<<DS:e665 clamp 1..128; DS:e67f+=dt (1/256 s); DS:e67d=secs
+1068:aeae	game_clock_resync	after pause/menu, discard elapsed ticks
+1068:aefe	threat_missile_gone	projectile that tracked player removed: dec DS:e633[seeker]
+1068:aff6	threat_counters_clear	
+1068:b02b	maybe_score_ground_kill	
+1068:b0c0	hud_init	HUD colours DS:e6d9/e6dd, load gunsight bullet.pic
+1068:b120	hud_color_next	key h
+1068:b13b	hud_color_prev	key H
+1068:b151	format_speed_text	"SPD: %d", speed = brain+0x1b *3281/3600
+1068:b1ae	draw_hud	HUD: pitch ladder/FPM, G meter "G:%d.%d", speed/alt tapes, VSI, throttle, compass, waypoint cue, target name + "<< OBJECTIVE >>", weapon "%s %d", zoom "X%d", STALL
+1068:b68c	hud_draw_vsi	left scale
+1068:b73b	hud_draw_throttle	right scale from FM +0x1a9
+1068:b7b2	format_heading_text	"%03d"
+1068:b7ff	hud_message_set	copy far string to DS:b84c, centre, expiry = clock + secs*256
+1068:b849	hud_message_4s	b7ff(4, str)
+1068:b85d	hud_message_n	called from FM 34b6
+1068:b871	hud_message_draw	draw DS:b84c until expiry DS:b846
+1068:b8a7	gunsight_load	bulletm.msk / bullet.pic
+1068:b8c5	gunsight_free	
+1068:b97f	gunsight_draw	
+1068:ba09	hud_draw_stick_cursor	stick pos DS:d95c/d95e (not for joystick)
+1068:ba58	draw_compass_tape	"nesw"
+1068:bbab	hud_draw_number_tape	
+1068:bf2b	maybe_draw_terrain	terrain/horizon with detail DS:e2f9 (, . keys)
+1068:c06a	load_pic_file	load .pic/.msk via EALIB (2ea2:0820) + decode
+1068:c16f	zoom_in	key + / = / keypad+: DS:cd9c++ (max 12)
+1068:c17b	zoom_out	key - / _ / keypad-: DS:cd9c-- (min 6, 5 in map view)
+1068:c195	load_cockpit_pic	cp_frg.pic/cp_frg2/cp_frg4 by video mode
+1068:c1f6	cockpit_reload	
+1068:c3e3	draw_cockpit_display	cockpit screen with its own 3D render + compass
+1068:c6aa	cockpit_load	load "misc", cmp_frg.msk, cockpit pics, gauges
+1068:c759	cockpit_free	
+1068:c792	cockpit_reset	
+1068:c7b3	draw_cockpit	instrument panel: gauges (2030), displays (c3e3), weapons panel (c864), cfe7, d16f
+1068:c864	draw_weapons_panel	stations DS:e201/e203, flares/chaff DS:e22f/e230
+1068:d603	cockpit_set_page_a	
+1068:d620	cockpit_set_page_b	
+1068:d748	cockpit_blit_frame	
+1068:d790	cockpit_blit_overlay	
+1068:d901	player_take_hit	damage to player: wounds DS:e7fe, death (9862), DS:e3a3
+1068:dc88	key_queue_push	inject synthetic key (DS:33a4)
+1068:dca5	key_queue_pop	
+1068:dcbf	damage_effects_tick	oil leak -> engine shutdown, hydraulics/control damage limits stick DS:d961..d96b, wound death timer
+1068:de9a	eject_objects_init	seat (0xaa2e) + parachute (0x527c) objects DS:ba71/ba75
+1068:df12	eject_objects_hide_thunk	
+1068:df16	eject_objects_hide	
+1068:e091	eject	key C: launch seat from player, camera subject DS:bab5 = seat
+1068:e1b2	eject_update	seat/parachute flight, landing
+1ec0:000a	gfx_init_mode	init video driver for mode (0=CGA 1=EGA 4=MCGA/VGA 5=Tandy): screen dims, row table DS:d995, page segs, clip, dither
+1ec0:03d7	gfx_alloc_backbuffer	allocate off-screen draw page (far heap) and mark all rows dirty
+1ec0:0448	gfx_free_backbuffer	free back buffer, reset draw/display page to 0
+1ec0:0466	gfx_present	show frame: copy dirty rows (CGA/VGA/Tandy) or flip pages (EGA)
+1ec0:04dc	gfx_set_draw_page	select page index whose segment receives drawing (DS:db25)
+1ec0:052d	gfx_set_display_page	select displayed page (CRTC start / Tandy page reg)
+1ec0:0590	gfx_reset_clip	clip rect = full screen
+1ec0:05a2	gfx_hline	(color,y,x1,x2) horizontal span
+1ec0:05c4	gfx_vline	vertical line via gfx_line
+1ec0:05df	gfx_clear_screen	fill whole screen with color, preserves clip
+1ec0:0633	gfx_rect_outline	(color,w,h,x,y) rectangle outline
+1ec0:0680	gfx_get_pixel	read pixel colour (planar path for EGA)
+1ec0:0745	gfx_mark_all_dirty	set both 200-byte dirty-row tables to 0xff
+1ec0:0760	ega_select_plane	set GC read map / SEQ map mask (0xff = all planes)
+1ec0:079d	crtc_set_start	write CRTC start address regs 0x0c/0x0d (+DS:01a2 base)
+1ec0:07b9	tandy_set_page	out 0x3df page register
+1ec0:07c5	ega_latch_copy	copy bytes using EGA write mode 1 (latches)
+1ec0:07f6	ega_set_write_mode	GC reg 5
+1ec0:0804	maybe_circle_plot_octants	midpoint-circle helper: store span extents per row
+1ec0:08e0	gfx_fill_circle	(color,r,cy,cx) filled disc
+1ec0:0a26	gfx_fill_rows	(color,nrows,y) fill full-width rows via per-mode table DS:01e7
+1ec0:0a30	ega_fill_rows	mode impl of gfx_fill_rows (EGA)
+1ec0:0b84	cga_fill_rows	mode impl of gfx_fill_rows (CGA)
+1ec0:0c08	vga_fill_rows	mode impl of gfx_fill_rows (MCGA 320x200x256)
+1ec0:0c85	tandy_fill_rows	mode impl of gfx_fill_rows (Tandy 16c)
+1ec0:0d92	gfx_fill_split_rows	fill rows split by an edge table with two colours (sky/ground below horizon line)
+1ec0:1109	bios_set_video_mode	INT10 set mode per driver, sets BIOS equipment byte 0:0410
+1ec0:1188	bios_save_video_mode	save current BIOS mode + equipment byte
+1ec0:119c	bios_restore_video_mode	restore saved BIOS mode
+1ec0:11b0	cga_present	copy changed rows back buffer -> CGA screen
+1ec0:11f9	tandy_present	copy changed rows -> Tandy screen
+1ec0:1242	vga_present	copy changed rows -> A000
+1ec0:129d	far_memcpy	(n,dst_off,dst_seg,src_off,src_seg)
+1ec0:12c8	far_memswap	swap n bytes between far buffers
+1ec0:134d	memswap	swap n bytes (near), used by qsort
+1ec0:13c4	gfx_detect_retrace	time 0x3da vertical retrace, sets DS:01c1
+1ec0:1404	crtc_reset_start_low	
+1ec0:140f	gfx_set_clip	(x,y,w,h) set clip/viewport, centre DS:d979/d97b, per-mode hook DS:01f3
+1ec0:14d7	gfx_fill_polygon	(pts int[x,y]*n, n, color) clipped scanline convex polygon fill
+1ec0:19f1	maybe_poly_edge_setup_l	polygon fill internals
+1ec0:1b0e	maybe_poly_edge_setup_r	polygon fill internals
+1ec0:1c20	maybe_poly_edge_step	polygon fill internals
+1ec0:1ca1	gfx_set_color	select colour/dither pattern & per-mode hline fn (DS:045a)
+1ec0:1d25	gfx_end_draw	restore EGA GC regs after drawing
+1ec0:1d40	gfx_line	(color,x1?,y1?,x2,y2) clipped Bresenham line
+1ec0:28ac	gfx_put_pixel	(color,y,x) per-mode table DS:02f0
+1ec0:2a30	gfx_span	(y,x1,x2) span in current colour, marks row dirty
+1ec0:2a8f	ega_hline	EGA span impl
+1ec0:302a	gfx_set_pattern	build dither pattern word for colour (DS:048c)
+1ec0:3093	gfx_init_dither	init 32 dither patterns (DS:04cc)
+1ec0:30f1	gfx_define_dither	define dither pattern for colour index
+1ec0:31b8	gfx_fill_rect	(color,h,w,y,x) filled rectangle
+1ec0:320c	rect_contains_point	
+1ec0:3240	rect_contains_rect	
+1ec0:327e	rect_intersect	
+1ec0:331e	rect_point_inside	
+1ec0:33d2	rect_from_corners	
+1ec0:342b	rect_align_bytes	round x/w to byte (pixel group) boundary
+1ec0:3467	bitmap_clear_hdr	zero 10-byte bitmap header
+1ec0:347c	bitmap_alloc	(w,h,bm) alloc pixel buffer {+0 flags,+2 w,+4 h,+6 stride,+8 seg}
+1ec0:34e3	bitmap_free	
+1ec0:350e	detect_video_adapter	INT10 AX=1A00 display combination / EGA info; DS:de43 mono flag
+1ec0:364c	mem_init	grab largest DOS block, init far heap DS:066c and near heap DS:0684
+1ec0:368a	mem_shutdown	free DOS block
+1ec0:36b8	dos_free_paragraphs	walk MCB chain summing free paragraphs
+1ec0:36fe	heap_free_total	sum free paragraphs of a heap
+1ec0:3747	far_alloc	(bytes) -> segment, heap DS:066c
+1ec0:3762	far_free	(seg) heap DS:066c, NULL ok
+1ec0:377e	far_realloc	(seg,bytes) shrink/grow in place -> bool
+1ec0:379a	mem_nop	empty
+1ec0:379b	near_heap_init	init heap DS:0684 from DGROUP slack above DS:000a
+1ec0:37e5	near_alloc	(bytes) -> DS-relative near pointer
+1ec0:3819	near_free	
+1ec0:3842	vram_heap_init	init heap DS:0678 in spare EGA video memory
+1ec0:3864	vram_heap_reset	
+1ec0:386a	vram_alloc	
+1ec0:3880	vram_free	
+1ec0:38b4	heap_ega_mode_fix	reset EGA write mode before touching VRAM heap
+1ec0:38c2	heap_unlink_block	
+1ec0:38e5	heap_init	(heap,seg,paras,flags) block hdr {+0 0xb used/0xf free,+2 paras,+4 prev,+6 next,+8 owner,+a 0xabcd,+c 0xeaea}
+1ec0:3962	heap_alloc	first-fit with rover, paragraph granularity
+1ec0:3a5b	heap_free	free + coalesce
+1ec0:3b10	heap_resize	
+1ec0:3c0c	tracked_objects_clear	clear 5 always-tested object slots DS:b27c
+1ec0:3c1e	tracked_object_add	(view,obj) slot with 8-frame countdown DS:b286
+1ec0:3c5e	drawlist_merge	merge sorted record array into sorted linked list (next at +2)
+1ec0:3d26	maybe_view_setup_proj_shifts	compute projection shift/scale factors (cached in view+0x12..0x1d)
+1ec0:3dde	calc_norm_shift	
+1ec0:3e5a	render_view	main 3D render: (world,camx,camy,camz long,yaw,pitch,roll,vp rect*,zoom,recbuf,bufsize,view*,flagA,flagB) -> overflow code
+1ec0:3e8f	render_view_body	continuation of render_view (Ghidra split): cull, sort, draw horizon + objects
+1ec0:445e	group_visibility	recursive cached visibility of parent group objects
+1ec0:453a	matrix_from_angles	(yaw,pitch,roll,out[9]) Q14 3x3 rotation
+1ec0:463e	maybe_clip_edge_left	frustum edge intersection callback
+1ec0:4718	maybe_clip_edge_right	frustum edge intersection callback
+1ec0:47e8	maybe_clip_edge_top	frustum edge intersection callback
+1ec0:482e	maybe_clip_edge_bottom	frustum edge intersection callback
+1ec0:4874	maybe_build_object_view_xform	combine camera and object matrices into shift-level coefficient tables (2-entry cache)
+1ec0:49a6	angle_add	*a = norm(*a + d)
+1ec0:49c0	angle_norm	wrap to 0..2879 (1/8 degree units)
+1ec0:4a09	objpool_init	(bytes,world) alloc object segment -> DS:de64, world+0xa
+1ec0:4a65	objpool_has_room	
+1ec0:4a8e	objpool_alloc_copy	copy template into object pool, OUT OF MEMORY on overflow
+1ec0:4ad5	objpool_add	copy object (0x18 bytes, 0x12 if flag 2 static)
+1ec0:4afe	world_add_object	append object to current group/list, OR descriptor flags +0x2a
+1ec0:4c02	world_add_object_auto	same, sets static flag 2 if all angles 0
+1ec0:4c3c	descriptor_add_instance	add object to descriptor instance list (+0xc)
+1ec0:4c71	objpool_finish	shrink pool to used size, return first object
+1ec0:4c9e	list_push_front	
+1ec0:4cbf	bit_length	
+1ec0:4cfb	model_load	load <name>.pnt from EALIB, compile LODs (5c42), remap colours for VGA
+1ec0:4e6c	group_begin	start group object (0x24 bytes) and 0x4a-byte descriptor
+1ec0:4efa	group_end	compute group bounds/radius/LOD from children
+1ec0:539a	maybe_world_foreach_536f	
+1ec0:53b0	set_aspect_ratio	(w,h) set DS:0690/0694 aspect scales; invalidate caches
+1ec0:5444	desc_apply_aspect	desc+4/+6 = radius*aspect
+1ec0:54c7	world_apply_aspect	
+1ec0:54dd	world_apply_aspect_groups	
+1ec0:5502	world_apply_aspect_all	
+1ec0:5516	maybe_view_mark_cache	
+1ec0:5542	view_init	init 0x5a-byte view state, allocate visible-object cache
+1ec0:55e3	view_free	
+1ec0:5675	view_flush_cache	
+1ec0:56db	view_cache_clear_flags	clear obj flag 8 for cached objects
+1ec0:572b	view_cache_set_flags	set obj flag 8 for cached objects
+1ec0:577b	obj_clear_cache_flags	flags &= 0x3f
+1ec0:5788	world_clear_cache_flags	
+1ec0:57a1	objlist_foreach	recursive (into groups flag 0x20)
+1ec0:57ed	world_foreach_object	apply fn to global list and every grid cell
+1ec0:5854	maybe_bearing_pitch_to_obj	
+1ec0:5893	set_vertex_buffer	far ptr DS:06c0 (16-byte vertex records)
+1ec0:58a6	world_cell_at	(z,x,world) -> grid cell ptr (4-byte cells)
+1ec0:591f	world_to_screen	project view-space point
+1ec0:5935	rotate2d_long	rotate point about centre by angle
+1ec0:5a20	model_remap_colors	VGA: patch polygon colours from file table
+1ec0:5aa7	desc_init_lod	clamp/scale LOD distances
+1ec0:5b56	atan2_angle	(x1,y1,x2,y2) -> 0..2879 using atan table 3ab9:0003
+1ec0:5bf0	maybe_bsp_collect_leaves	
+1ec0:5c42	model_compile	generate x86 vertex-transform code for model (shift-add constant multiply)
+1ec0:5ede	codegen_vertices	
+1ec0:5fec	codegen_emit_block	
+1ec0:6026	desc_free_compiled	
+1ec0:606a	codegen_emit_byte	
+1ec0:6097	codegen_emit_shift_add	
+1ec0:6160	codegen_emit_vertex	
+1ec0:6255	codegen_csd_vector	
+1ec0:62eb	model_reloc_leaf	
+1ec0:6370	model_reloc_polys	
+1ec0:639b	model_reloc_bsp	
+1ec0:63d4	model_reloc	
+1ec0:63fe	desc_reloc_models	
+1ec0:6455	set_model_window	DS:06f0 size / DS:06f2 near buffer for paged models
+1ec0:646f	model_page_in	copy far-resident model data into DS window, relocate
+1ec0:64d1	model_page_out	
+1ec0:64f0	view_setup_frustum	frustum slope factors from viewport and zoom (view+0x24..0x30)
+1ec0:65f0	frustum_test_sphere	view-space bounding test -> clip flags in record+4
+1ec0:67bf	object_to_view	camera-relative position, pick precision shift, dispatch rotate (DS:071a)
+1ec0:6b0f	cull_object	distance (manhattan), LOD select, frustum test -> fill draw record
+1ec0:6ca1	drawrec_compare	sort key: desc layer byte, then distance (painter)
+1ec0:6cf6	cull_object_list	walk list (stride/start time-slicing), recurse into groups
+1ec0:6e18	camera_build_matrix	from yaw/pitch/roll with aspect scaling (DS:de66/de78)
+1ec0:6f8c	maybe_view_setup_planes	
+1ec0:7110	maybe_clip_line	
+1ec0:7771	maybe_horizon_edge_table	
+1ec0:788e	sin_q14	angle (1/8 deg, AX) -> sin*16383, table 3af9:0005
+1ec0:78db	cos_q14	
+1ec0:7936	sin_fixed	sin as 16.16 long
+1ec0:794c	cos_fixed	
+1ec0:7962	maybe_obj_within_range	
+1ec0:79f5	rotate2d	rotate point about centre by angle
+1ec0:7a8d	isqrt32	sqrt of long, returns 16.16
+1ec0:7afc	bearing_between	heading between two long x/z points
+1ec0:7b6b	maybe_heading_pitch_between	
+1ec0:7c35	maybe_pitch_between	
+1ec0:7cdb	list_push_head	
+1ec0:7cf6	draw_horizon	sky/ground fill split along projected rotated horizon
+1ec0:827e	install_div0_handler	hook INT 0 (divide overflow) -> 1ec0:81c8
+1ec0:82b4	remove_div0_handler	
+1ec0:834b	project_point_out	
+1ec0:8362	project_vertex	self-modified: sx=cx+(x<<zoom)/z, sy=cy-(y<<zoom)/z
+1ec0:84d0	gen_shift_code	
+1ec0:851e	set_projection_zoom	patch project_vertex for zoom shift
+1ec0:857c	project_long	32-bit projection (horizon)
+1ec0:868a	project_long_out	
+1ec0:869f	project_long_xy	
+1ec0:86dc	maybe_transform_model_vertices	
+1ec0:8747	maybe_transform_vertex	
+1ec0:8b30	maybe_build_shift_tables	
+1ec0:8c12	maybe_clip_segment	
+1ec0:8ed8	srand16	seed DS:0796
+1ec0:8ee6	rand_bit	16-bit Galois LFSR (poly 0xb400)
+1ec0:8f08	rand_bits	(n) n random bits
+1ec0:8f46	rand16	
+1ec0:8f52	rand8	
+1ec0:8f5e	random	(n) uniform 0..n-1 by rejection
+1ec0:8f94	bsp_side_test	
+1ec0:8fb8	maybe_update_object_view_xform	
+1ec0:9000	maybe_edge_intersect_a	
+1ec0:9205	maybe_edge_intersect_b	
+1ec0:940c	maybe_edge_intersect_c	
+1ec0:95c4	maybe_edge_intersect_d	
+1ec0:976c	vertex_cache_reset	mark projected vertices invalid (0x7ffe)
+1ec0:97dd	model_reset_poly_flags	
+1ec0:97f7	model_cache_store	save projected 2D vertices for image cache
+1ec0:987c	model_draw_cached	redraw from cached projected vertices
+1ec0:98f7	draw_bsp	BSP traversal, poly dispatch DS:07ae by type&7
+1ec0:9958	maybe_cell_bounds_test	
+1ec0:99de	maybe_frustum_world_bounds	
+1ec0:9c45	maybe_frustum_world_bounds_cached	
+1ec0:9e14	draw_poly_unclipped	project + gfx_fill_polygon
+1ec0:9ee2	draw_poly_clipped	clip against frustum planes then fill
+1ec0:a5f5	maybe_edge_intersect_e	
+1ec0:a748	maybe_edge_intersect_f	
+1ec0:a8b0	maybe_edge_intersect_g	
+1ec0:aa17	maybe_edge_intersect_h	
+1ec0:ac54	poly_facing	cross-product normal, set front/back flag (0x10/0x18)
+1ec0:adbe	matrix_mul3	Q14 3x3 multiply, result into 2nd arg
+1ec0:af51	matrix_mul_vec	far wrapper
+1ec0:af61	matrix_mul_vec_near	
+1ec0:aff7	camera_matrices	view matrix + inverse from 3 angles
+1ec0:b174	maybe_rotate_vector_angles	
+1ec0:b2f0	update_look_marker	screen pos of look direction DS:e6e1/e6e3
+1ec0:b37e	maybe_clip_poly_plane_x	Sutherland-Hodgman pass
+1ec0:b498	maybe_clip_poly_plane_x2	
+1ec0:b5c7	maybe_clip_poly_plane_y	
+1ec0:b6f3	maybe_clip_poly_plane_z	
+1ec0:b80a	world_build_grid	bin objects into world grid cells
+1ec0:bef6	world_free_grid	
+1ec0:bfd4	codegen_optimize_csd	
+1ec0:c050	codegen_to_csd	
+1ec0:c0a8	codegen_emit_terms	
+1ec0:c0cd	codegen_emit_word	
+1ec0:c0f5	bitmap_blit	(h,w,dy,dx,dst,sy,sx,src) rect copy between pages/bitmaps
+1ec0:c2ed	bitmap_blit_masked	
+1ec0:c55b	gfx_copy_page	(src,dst) full-screen page copy (string kc135 is a false xref: 0x7d00 count)
+1ec0:c5f0	drawlist_sort	quicksort if not sorted
+1ec0:c652	qsort_ptrs	
+1ec0:c6fa	draw_object	page-in model, rotation matrix, transform, BSP draw, image cache
+2b7e:0004	font4x6_build_cache	load cyr4x6.fnt, extract glyphs 0x16..0x7f as 6 nibble-rows each into far buf DS:020e (CGA: nibble expanded via DS:01aa)
+2b7e:0178	font4x6_free_cache	free DS:020e
+2b7e:0188	maybe_draw_text4x6_centered	x=(DS:d979 - 2*len + 1)&~3, calls 2bc0:0004
+2b7e:01bd	font_stub_a	empty
+2b7e:01be	font_stub_b	empty
+2b7e:01bf	font_set_current	DS:dd09 = far ptr to loaded DeluxeFont
+2b7e:01db	font_load	load [DeluxeFont] .fnt (type byte 2 at +0xd): 0x21e-byte header (+0x14 stride,+0x16 height,+0x1a bitmap seg,+0x1c u16 xoff[257]) + 1bpp strip
+2b7e:029d	font_free	free bitmap + header
+2b7e:02be	font_char_width	xoff[c+1]-xoff[c] of current font
+2b7e:02ea	font_string_width	sum of char widths
+2b7e:031c	draw_text	prop-font string; Ghidra order (y,x,str) pascal; per char 2c29:000a
+2b7e:035a	draw_text_far	same with far string
+2b7e:03a0	draw_text4x6	fixed 4px advance via 2bc0:046f
+2b7e:03d5	fonts_load_prop_4x6	DS:dd01=prop.fnt, DS:dcfd=4x6.fnt
+2b7e:03f2	fonts_free_prop_4x6	
+2b7e:0409	font_load_cyrillic	DS:dd05=CYRILLIC.FNT
+2b7e:0418	font_free_cyrillic	
+2bc0:0004	draw_text4x6_aligned	dispatch per video mode via DS:0296[mode] (transparent) or DS:028a[mode] (DS:dcfc set: bg box via 1ec0:31b8 fill, bg colour DS:0211, fg DS:0210)
+2bc0:046f	draw_char4x6	x 4-aligned -> 2bc0:0004 path, else unaligned renderer DS:02a2[mode]
+2c29:000a	draw_char_prop	glyph from current font (DS:dd09) clipped to DS:dcf4..dcfa, marks rows in DS:db63, renders via DS:05ca[mode]
+2c67:0004	blit_rect	copy w*h rect between bitmap descriptors (+6 stride,+8 seg) with clip; per-mode DS:064a[mode]; Ghidra order (h,w,dy,dx,dst,sy,sx,src)
+2cad:000a	maybe_detect_crtc_vram	6845 cursor-reg R/W test (2cad:00a8/00c5/00d6) + RAM test at offset 0x4000 stride 0x100; called from 1ec0:350e adapter detect
+2cad:00a8	crtc_cursor_reg_test	
+2cad:00c5	crtc_write_cursor_addr	regs 0x0f/0x0e
+2cad:00d6	crtc_read_cursor_addr	
+2cbc:0002	tandy_alloc_video_ram	Tandy page 2 seg: B800 if 640K map, else carve top of RAM (2d51:0024)
+2cbc:0098	get_dgroup	returns 0x41d7
+2cc5:000b	kbd_get_key_nowait	33da:015d + translate: F1..F10/arrows/keypad (scan 3b..53) -> scan<<8|1(ctrl)|2(shift); others ascii only; ctrl+letter->ctrl code; Ctrl+Alt+Del -> 2d5a:000e
+2cc5:007c	kbd_get_key	wait loop, DS:e5ff++ while idle
+2cc5:008f	kbd_alt_state	8 if DS:2873 (alt) down
+2cc5:009c	lmul_signed	32x32 signed multiply (pascal)
+2cc5:00fe	fixdiv_16_16	signed 32/32 -> 16.16 quotient
+2cc5:017c	ldiv_to_int	long/int
+2cc5:018c	uldiv_to_uint	
+2cc5:019c	imul_long	int*int->long
+2cc5:01a9	umul_long	
+2cc5:01b6	muldiv	a*b/c with 32-bit intermediate
+2cc5:01c6	expand_nibbles_cga	bytes -> 2 bytes via table DS:01aa
+2cc5:01fc	dos_first_mcb	int21 AH=52h, ES:[BX-2]
+2cc5:0205	vga_set_palette256	wait vblank, 3c8=0, 768 bytes >>2 to 3c9
+2cc5:0246	cpu_benchmark	counts loop over 6 BIOS ticks (/0x1977) -> 2 speed words; returns CPU class (0x56 8086, 0xba 186..)
+2cc5:02c8	utoa_padded	unsigned/int to decimal with width & fill
+2cc5:0373	sprintf	EA mini printf: %d %u %x %s %l %0 width
+2cc5:0501	sprintf_pad_field	
+2cc5:0545	ltoa_radix	
+2cc5:0592	dos_puts	int21 AH=2, LF->CRLF
+2cc5:05b0	bios_get_ticks	int1A AH=0 -> DX:AX
+2cc5:05bb	mouse_event_thunk	int33 user handler -> 3926:0162 (Ghidra missed)
+2cc5:05e9	mouse_install_handler	int33 fn 0Ch mask 0xffff
+2cc5:0603	mouse_remove_handler	int33 fn 0Ch mask 0
+2cc5:060f	call_driver_far	far call fnptr(fn,a,b,c) with flags pushed (iret return), used for *.drv
+2cc5:0632	ega_set_palette_regs	int10 AX=1000h x16 from DS:06d9
+2cc5:0650	cga_set_palette	int10 AH=0Bh border/palette
+2cc5:067c	maybe_vec3_advance_by_angles	far vec3-long += dist rotated by 2 angles (1ec0:79f5) (Ghidra missed)
+2d2c:000c	maybe_add_heading_vector	adds (dist * trig(angle1,angle2)) to 3x32-bit position via 1ec0:79f5; called from flight/object code
+2d3d:000a	joy_detect	2cc5:078a: read both sticks, store centre DS:0782/0784 (A), DS:078a/078c (B), count DS:0792 (valid 0x10..0x3e8)
+2d3d:007d	joy_read_axes	2cc5:07fd: (raw-centre)*128/centre, deadzone +-5 (2d3d:0111)
+2d3d:00bf	joy_read_raw	2cc5:083f: port 0x201 one-shot timing loop, cli
+2d3d:00f4	joy_wait_bit	2cc5:0874
+2d3d:0111	joy_deadzone	2cc5:0891 +-5
+2d3d:0126	joy_read_buttons	2cc5:08a6: ~in(0x201)>>shift &3
+2d3d:014b	bios_mem_kb	2cc5:08cb int 12h
+2d51:000e	maybe_tandy_video_mem	2cc5:08ce int15 AX=7000h
+2d51:0024	dos_carve_top_mcb	2cc5:08e4 walk MCB chain, split last block for N paras
+2d5a:000e	fatal_exit	shutdown subsystems (sound 382d/3402/3926, video 1ec0:119c/368a), print msg via 2cc5:0592 if non-null, exit()
+2d5a:005c	fatal_not_enough_memory	fatal_exit("Not enough memory.")
+2d5a:0066	fatal_error_code	fatal_exit(sprintf("Error code: %d"))
+2d62:000e	menubar_layout	compute geometry of the 5 in-flight pull-down menus (DS:1070[5] x 0x18)
+2d62:00bd	menubar_set_bg_color	DS:106c = 0xff0d (CGA) / 0xff0c
+2d62:00d0	menubar_run	modal pull-down menu loop (arrows/Home/End/Enter/Esc/Ctrl-C); returns menu<<8|item or item=0xffff
+2d62:02be	draw_bevel_box	filled box with 3D border and optional drop shadow (used by all popups)
+2d62:03b4	menubar_draw_title	draw menu title in bar (highlighted or not)
+2d62:041f	menubar_open_dropdown	save-under + draw dropdown box with all items
+2d62:0496	menubar_get_item_text	far ptr to item n of menu m (NUL-separated list)
+2d62:04ec	menubar_format_item	expand '#'->4 spaces, trailing '*' = separator line
+2d62:0555	menubar_draw_item	draw one dropdown item (highlighted or not)
+2d62:061b	menubar_set_check	set item first char to 0x1d (check mark) or ' '; arg = menu<<8|item
+2d62:0651	menubar_close_dropdown	restore save-under
+2d62:068c	inflight_menu	sets check marks from globals, runs menubar_run, applies choice (sound/control/view/detail/cockpit/easy-landing/flicker/end mission/exit/about)
+2d62:0b0d	show_about_box	"STORMOVIK (TM) / BY RICK TIBERI & BRENT IVERSON / (c) 1990 ELECTRONIC ARTS"
+2e1c:0008	maybe_build_cell_neighbor_lists	for each world grid cell (DS:00e6 x DS:00e8) build NULL-terminated lists of nearby tall objects (5000-byte pool DS:1148)
+2e1c:006f	maybe_free_cell_neighbor_lists	frees DS:1148 pool
+2e1c:007f	maybe_build_cell_list	per-cell worker for 2e1c:0008
+2e1c:0322	maybe_cell_pool_bump	advance pool ptr DS:b5be, OUT OF MEMORY if >4999
+2e1c:033d	maybe_query_obstacle_height	returns max height of listed objects near a position (called from 1068:63b4)
+2e63:000c	load_dos_file_far	load whole plain DOS file into new far block
+2e63:0020	load_dos_file	load whole DOS file (<64K) into near (arg0=0) or far (1) memory via 2e74 file I/O
+2e74:0000	dos_file_size	open/lseek end/close
+2e74:002f	dos_open	pascal (name,mode) -1 err
+2e74:0045	dos_creat	
+2e74:005a	dos_close	
+2e74:0068	dos_unlink	
+2e74:0076	dos_read	(h, far buf, n)
+2e74:0094	dos_write	
+2e74:00b2	dos_lseek	(h, long off, whence)
+2e81:0007	player_aircraft_create	create player object from "su25.fmd" (34b6:0042), far ptr DS:e5fb
+2e81:0038	player_aircraft_free	frees DS:e5fb object
+2e81:005f	maybe_randomize_wind	obj+0x194 = random(8)*360, obj+0x196 = random(10) (0 if 1)
+2e81:0095	maybe_player_aircraft_set	copies DS:011c/011e into obj+0x29c and calls 34b6:00e9
+2e81:00bc	player_aircraft_update	per-frame: clamp stick (DS:d95c/d95e), run flight model 34b6:1005, handle state changes obj+0x2a6 (1/2) -> crash/landing handling
+2e81:0213	nullsub_2e81	empty
+2ea2:0004	fix_single_floppy_drive	maps A:/B: to the phantom drive using BIOS 0:0410 and 0:0504
+2ea2:007a	draw_text_centered	centre string between x0..x1
+2ea2:009f	sound_start	382d:0008, DS:1e74=1
+2ea2:00aa	sound_stop	382d:0059 if DS:1e74
+2ea2:00bc	distance_3d	approx 3D distance between two objects (pos at +6/+a/+e 32-bit)
+2ea2:01e4	maybe_format_target_range	"%d FT" or "x.y MI" + clock bearing string
+2ea2:032e	print_message	sprintf + console print (2cc5:0592)
+2ea2:037a	maybe_lookup_table_1efc	scans word-pair table DS:1efc (result unused)
+2ea2:03aa	maybe_reset_rate_history	clears 32-byte history DS:b6c0, DS:d965=0
+2ea2:03cf	maybe_update_rate_history	shifts history every 8 ticks, computes rate into DS:d965 via 1068:2c9e
+2ea2:0458	format_number	2cc5:02c8(' ',-1,...)
+2ea2:0472	load_palette	load "palette.2" from archive and set it (2cc5:0205)
+2ea2:04a0	open_main_archive	open SU25.0 (disk "DISK ONE"); relabels DISK TWO/THREE if 3.5" set (DS:33a6); fatal if missing
+2ea2:050f	close_main_archive	3940:0002(0) + 3940:0127
+2ea2:051d	get_cfg_drive_prefix	returns "X:" (drive letter DS:1f6b) in DS:b6e6; probes palette.2
+2ea2:0553	popup_open	save screen under rect into DS:2128 buffer, draw bevel box, set text color
+2ea2:05fa	popup_close	restore screen under popup
+2ea2:0648	popup_message	centred one-line message box (uppercased)
+2ea2:06b7	alloc_popup_buffer	alloc picture buffer DS:2128 (320x32)
+2ea2:06c8	free_popup_buffer	free DS:2128
+2ea2:06d2	prompt_insert_disk	"Please insert %s in any drive and type the letter of that drive." -> returns drive letter (callback of 3940:0a78)
+2ea2:0773	fatal_internal_error	"INTERNAL ERROR %d. Press any key..."
+2ea2:07a6	fatal_out_of_memory	"OUT OF MEMORY. Press any key..."
+2ea2:07bb	fatal_disk_error	"DISK ERROR: Couldn't load %s. Press any key..."
+2ea2:07ee	load_dos_file_or_die	retry wrapper for 2e63:000c
+2ea2:0820	archive_load_or_die	load EALIB member into new far block (3940:0151), fatal on failure; *size out
+2ea2:0850	archive_load_into_or_die	load member into existing buffer (3940:038f)
+2ea2:0872	alloc_picture_or_die	1ec0:347c(h,w,buf) or OUT OF MEMORY
+2ea2:088f	load_pic_or_die	load "<name>[4|2].pic" (suffix "4" CGA mode0, "2" MCGA mode4, none EGA/Tandy) into picture buffer
+2ea2:095b	screen_wipe_transition	copies page src->dst in 6 growing centred rectangles
+2ea2:09d1	maybe_set_object_detail_flag	callback: for 6 specific model ids set flag bit by detail level
+2ea2:0a1d	set_detail_level	DS:e666 = 0/1/2; 38bf:05a0(level>1); walks objects with 09d1
+2ea2:0a51	set_control_device	1 joystick(needs detect) 2 keyboard 3 mouse 4 hi-res mouse; DS:d956
+2ea2:0a9d	save_config_and_exit	3857:056e then fatal_exit(0)
+2ea2:0aab	popup_ask_key	popup message, wait key, close
+2ea2:0acf	confirm_exit_to_dos	"PRESS "Y" TO EXIT TO DOS..." -> save cfg and exit
+2ea2:0aff	maybe_object_local_to_world	rotate offset by object orientation and add object position
+2f5e:0002	far_strcpy_to_near	copy far string to near buffer (no transform)
+2f5e:001e	far_strlen	
+2f5e:003f	text_window_set	set text box rect DS:e683..e691 (outer+inner), far text ptr DS:b708
+2f5e:00a0	report_draw_header	header "MISSION SUMMARY"/"MISSION OUTCOME" (strings.bin 0x57/0x5a) + footer
+2f5e:0126	show_report_screen	briefing (arg3=1: clipB pic, loadout, neighbor grid) or debrief (0: enroll pic, medals, promotion offer y/n); paged text, S=save cfg; returns !Esc
+2f5e:0317	format_medal_awards	"You were awarded the X and the Y" from medal bitmask (strings.bin 0x86, 0x87+bit)
+2f5e:0415	expand_report_template	walks template text, replaces control codes 0..0x14 with score, rank, fate, damage, weather, medals... (strings.bin)
+2f5e:0892	text_insert	insert string into text buffer at cursor DS:b732
+2f5e:0924	load_medal_pic	load "medal" pic into DS:2270
+2f5e:0936	free_medal_pic	
+2f5e:0940	draw_rank_and_medals	rank insignia (DS:23a8 table) and medal ribbons/awards (DS:23ec table, DS:23e8 sprite coords) on enroll screen
+2f5e:0b48	evaluate_mission_end	sets DS:e5f8 landing result (0 down/ejected,2 other field,3 home) and clears pilot if fate>=3 (dead); abort -> score 0
+2f5e:0c38	scan_nearest_airfields	recursive object-tree scan: min distance to friendly (DS:b736) / enemy (DS:b738) airfields
+2f5e:0cfd	load_strings_bin	strings.bin -> far ptr DS:b73a
+2f5e:0d1b	free_strings_bin	
+2f5e:0d2d	strings_bin_get	far ptr to entry n (n NULs from start)
+2f5e:0d6f	strings_bin_get_copy	copy entry n into DS:b73e, return near ptr
+2f5e:0dd7	select_normal_font	2b7e:01bf(DS:dd01/dd03)
+2f5e:0de5	flush_keyboard	
+2f5e:0def	poll_key_ctrlc	non-blocking key; Ctrl-C -> exit prompt
+2f5e:0e10	wait_key_ctrlc	blocking key; Ctrl-C -> exit prompt
+2f5e:0e2f	score_mission	apply landing/fate modifiers, rank and campaign multipliers, update career score, promotion eligibility, medals; returns success (>=1000 pts)
+2f5e:108a	show_fullscreen_pic	load pic, wipe in, wait key
+2f5e:10bc	show_brag_screen	success
+2f5e:10c8	show_solitude_screen	"solitud" pic: failure, alive
+2f5e:10d4	show_funeral_screen	pilot dead; clears current pilot
+2f5e:10e5	show_square_screen	"square" pic: success with DS:e3c5 set
+2f5e:10f2	mission_select_draw_footer	
+2f5e:111e	mission_select_screen	scenario.bin list (12/page), copies script name to DS:e5c3; returns !Esc
+2f5e:12b1	filter_scenarios_by_campaign	keeps records with (1<<campaign)&rec[0x3b], count DS:b80a
+2f5e:1335	mission_select_draw_page	
+2f5e:13a1	mission_select_move	
+2f5e:141d	mission_select_draw_entry	
+2f5e:14a4	strings_bin_concat	concat n consecutive entries into far buffer
+2f5e:1513	pravda_draw_headline_story	
+2f5e:152e	pravda_reset_story_flags	DS:b89a[9]=0
+2f5e:1550	pravda_pick_story	random unused story 0..8 (or 6..8)
+2f5e:1591	pravda_draw_page	date "%s %d, 199%d", weather, 4 news stories, campaign story
+2f5e:17ad	pravda_screen	newspaper; +/- choose campaign year DS:e668 (0..2, >= current unless new pilot); Enter -> DS:e3c4=1
+2f5e:18b9	world_to_map_xy	
+2f5e:1926	map_draw_legend	
+2f5e:1a4e	map_save_under_player	
+2f5e:1aa6	map_free_save_under	
+2f5e:1ab0	map_restore_under_player	
+2f5e:1af7	map_draw_player	
+2f5e:1b45	map_draw_waypoint	
+2f5e:1ba8	show_mission_map	campaign map pic (DS:2698 "1991_".."1993_") with waypoints (DS:e3d7.., count DS:e3d5); blinking player
+2f5e:1cf1	pravda_screen_wrapper	
+2f5e:1cf7	ui_screen_reset	
+2f5e:1d40	text_pages_reset	text src DS:e6f1, page table DS:e6f5
+2f5e:1d79	ui_wipe_to_front	
+2f5e:1d92	text_next_page	
+2f5e:1db0	text_prev_page	
+2f5e:1dc3	text_handle_pgup_pgdn	
+2f5e:1de5	is_space_or_ctrl	
+2f5e:1dfd	draw_wrapped_text	word-wrap text page into box, record next-page ptr
+2f5e:204c	near_strcpy_to_far	
+2f5e:2066	roster_draw	"VVS PERSONNEL REGISTER" key help + pilot summary
+2f5e:21df	roster_text_init	
+2f5e:2225	roster_redraw	
+2f5e:2266	roster_screen	select/create/delete pilot slot 0..3; L load, S save, D delete, +/- rank (new pilot only)
+2f5e:2502	load_strings2_bin	strings2.bin -> DS:b8a6
+2f5e:2520	free_strings2_bin	
+2f5e:2532	strings2_get	entry n
+2f5e:2574	copy_protection_quiz	show Russian word (entry 2r+2, cyrillic font), ask English (entry 2r+1), 3 misses fatal
+2f5e:2708	identity	
+2f5e:2712	edit_draw_cursor	
+2f5e:276c	edit_text_line	line editor (<30 chars); returns !Esc
+2f5e:2932	maybe_lerp_keyframe	interpolate 32-bit value by tick (DS:e67f)
+2f5e:298e	maybe_title_draw_object	
+2f5e:2c44	maybe_title_sequence	title/intro animation with music, skippable
+2f5e:33a2	apply_loadout	copy hardpoint weapons into aircraft stores DS:e1e9..
+2f5e:3430	hardpoint_weapon_entry	DS:3138[hp] + weapon*5
+2f5e:344a	draw_hardpoint	"%d mounted"/"%d in stock"
+2f5e:35dc	hardpoint_swap_weapon	
+2f5e:3616	weapons_loadout_screen	map preview then "load"/"weapons" pics; per-rank stock DS:3172[w*7+rank]; saves cfg
+2f5e:385f	init_default_loadout	if !DS:30d2 copy DS:3302[rank] -> DS:314e (11 hardpoints)
+32e6:0008	maybe_collision_init	alloc two grids (0x1000 / 0x100)
+32e6:001d	maybe_collision_alloc_grid	
+32e6:0071	maybe_collision_free	
+32e6:009e	maybe_bbox_overlap_test	
+32e6:014e	maybe_collide_segment_world	segment p0->p1 (radius) vs objects/terrain; returns hit
+32e6:03c0	maybe_outcode_p0	6-plane AABB outcode -> DS:24ca
+32e6:0406	maybe_outcode_p1	-> DS:24cb
+32e6:044c	maybe_heightmap_sample	byte grid via obj+0x44
+32e6:0547	maybe_collide_object	
+33da:000e	kbd_install	save INT9 (cs:00ce/00d0), set ISR 33da:0056, detect kbd type
+33da:003c	kbd_remove	restore INT9
+33da:0056	kbd_isr	INT 9: in 60h -> ring DS:282c..286b (wr ptr cs:00ca), CapsLock sets 0:417 bit6, ack via port 61h, EOI; chains BIOS if cs:00d3 bit0 (Ghidra missed)
+33da:00e8	kbd_tandy_translate	Tandy scancode remap tables DS:28fd
+33da:0101	kbd_detect_type	DS:2878: 0 XT, 2 enhanced (0:496 bit4), 4 Tandy (F000:C000=='!')
+33da:015d	kbd_read_key	pop scancode, track DS:287a[128] key-down state, E0/E1 prefix, ascii from DS:000a / DS:008a(shift); returns scan<<8|ascii, 0 if empty
+33da:0209	kbd_update_modifiers	DS:2872..2877 (shift,alt,ctrl,...) from key-state pairs DS:2928/2930
+33da:022b	kbd_ring_peek	
+33da:0251	kbd_ring_next	
+33da:0264	kbd_ring_pop	
+33da:027b	bios_getkey	int16 AH=0 (Ghidra missed)
+3402:0002	sound_init	load DS:2c7a[dev] *drive.drv via 2ea2:0820 to DS:2c74; entry DS:b8c4/b8c6 = seg+((hdr[2]+15)>>4):0; fn 0x12 init; AdLib fn 0x1e timing from cpu_benchmark
+3402:00ed	sound_shutdown	stop song, fns 0x0a,8,6,6, free driver
+3402:0138	music_load	DS:2cb6[dev] *russi.sng -> DS:2c78/2c7a
+3402:017d	music_stop_free	fn 0x18
+3402:01ba	music_play	fn 0x16(song far ptr) if sound on
+3402:01e8	sound_apply_enable	DS:d973 bit0: fn 0x0c else fns 8,0x0a
+3402:0222	sound_mute	fn 0x0a, 6
+3402:0245	sound_unmute	fn 0x0c, 6
+3402:0268	drv_call	unconditional driver call (fn,a,b,c)
+3402:02a0	drv_call_if_enabled	only if DS:d973 bit0
+3402:02e2	sound_tick	driver fn 6, called from INT8 ISR at 256 Hz
+3402:02fb	sound_stub	empty
+3402:030a	sfx_6_long	fn0 id6, busy until t+0x100 (gear toggle in FM)
+3402:0341	sfx_6_short	fn0 id6, busy until t+0x40
+3402:0378	sfx_0	
+3402:0395	sfx_1	
+3402:03b2	sfx_18	
+3402:03d5	maybe_sfx_hit_by_type	id 7/0x15/0x16 by object type
+3402:044c	maybe_sfx_on_player_hit	
+3402:0485	sfx_0f	
+3402:04a2	sfx_15	
+3402:04bf	sfx_10	
+3402:04dc	sfx_09	
+3402:04f9	maybe_sfx_nearby	distance<4 -> sfx 0x0f / 0x12
+3402:0580	sfx_0e	
+3402:059d	sound_update_frame	per-frame warning/engine sound state machine (DS:b8b6..b8ca); decompile broken
+34b6:0008	fm_load_file	try 2e63:000c then EALIB
+34b6:0042	fm_create	load su25.fmd flight-model block (0x2b8 bytes) bound to aircraft obj
+34b6:00e9	fm_handle_key	throttle '1'..'5','+/-', 'g' gear (sfx) ...
+34b6:078e	maybe_fm_query	called from 1068:dcbf
+34b6:1005	fm_update	per-frame flight dynamics
+382d:0008	timer_install	INT8 -> 382d:0080, PIT ch0 mode3 divisor 0x1233 (~256 Hz)
+382d:0059	timer_remove	restore INT8, divisor 0 (18.2 Hz)
+382d:0080	timer_isr	DS:30d0++, DS:e605/e607++, sound_tick, every 8: shake update, every 4: joystick buttons -> DS:d96f + edge counters DS:0104/0105; chains BIOS via cs:0006 accumulator (-0xb6, +0xa00) (Ghidra missed)
+382d:0146	shake_clear	
+382d:0158	shake_apply	CRTC start-addr low (1ec0:1404 / EGA page) = DS:30c4 + (DS:30c5 & row mask)
+382d:01c3	shake_reset	
+382d:01dd	shake_shutdown	
+382d:01e3	shake_x_start	until DS:e67f+n
+382d:020f	shake_y_start	
+382d:023b	shake_tick	toggle DS:30c4/30c5 while game time < end (Ghidra missed)
+382d:028c	frame_wait_min_ticks	if page-flip HW (DS:dcf3 bit1): wait DS:30d0>=5
+382d:02a2	frame_ticks_reset	DS:30d0=0
+3857:000a	pilot_clear_current	zero current pilot globals, default loadout
+3857:004d	pilot_store_current	current globals -> slot DS:33b1 record
+3857:00ec	pilot_load_slot	slot record -> current globals
+3857:01a6	pilot_switch_slot	
+3857:01bf	config_load	read su25.cfg (0xeb bytes, magic 0xBB); arg1=1 also apply options
+3857:0302	config_init	"3.25" probe, CPU speed, load cfg or defaults, argv options (DS:344a), hardware autodetect; returns video mode
+3857:056e	config_save	write su25.cfg
+38bf:000a	maybe_models_load_all	far table 3bed:0000, 1ec0:4cfb per entry
+38bf:0065	maybe_models_release_all	
+38bf:00a9	maybe_blink_lights_select	
+38bf:016e	maybe_blink_lights_update	
+38bf:036d	maybe_effect_spawn	pool DS:ba50..ba68 stride 6, oldest reused
+38bf:0465	maybe_effect_free	
+3926:0006	mouse_init	int33 reset, range 0..0xdd, mickey ratio by mode (m/m2), install handler, centre
+3926:011a	mouse_shutdown	
+3926:012c	mouse_recenter	
+3926:0162	mouse_event_cb	DS:d95c=x-110, DS:d95e=y-110 (stick), button edges -> DS:0104/0105, DS:d96f
+3940:0002	crit_err_install	INT24 handler 3940:0057 sets DS:e95e (remove when arg 0)
+3940:006a	far_alloc_or_die	
+3940:008d	near_alloc_or_die	
+3940:00b0	ealib_init	archive list DS:e947, map table DS:e941
+3940:0127	ealib_shutdown	
+3940:0151	ealib_load_far	(name,&size)
+3940:016b	ealib_load	near/far; method 1 -> LZSS 3940:1141
+3940:038f	pxpk_load	PXPK into bitmap desc; per-mode row writer near fn 0x1648 (8bpp/linear) 0x145e (EGA planar) 0x150d (CGA from 16c) 0x15fb (MCGA from 16c)
+3940:0672	pxpk_load_alt	uncalled variant (width%16==0, 0x500 buffer)
+3940:0962	ealib_find	locate entry, opening archives/drives as needed
+3940:0a78	ealib_open_archive	tries drives A: .. , checks "EALIB", reads dir (0x12-byte entries)
+3940:0d07	ealib_close	
+3940:0d3d	ealib_dir_lookup	
+3940:0d96	ealib_map_name_to_archive	"*.ext" wildcard table
+3940:0e4e	ealib_find_archive	
+3940:0ea7	ealib_findfirst	
+3940:0f51	ealib_findnext	
+3940:0ffa	str_suffix_icmp	
+3940:106c	str_prefix_cmp	magic compare
+3940:1098	stricmp_far	
+3940:10e0	bios_floppy_count	int11 bits 6-7
+3940:10f7	dos_getcwd	
+3940:1141	lzss_decode	
+3940:1202	lzss_getbyte	buffered int21 read
+3940:122e	lzss_fill	
+3940:127a	lzss_putbyte	huge ptr out
+3940:12b1	pxpk_decode	
+3940:140f	pxpk_emit_row	
+3940:1686	cga_build_dither_table	DS:3507
+3aab:000a	adlib_detect	OPL timer test ports 388/389
+3aab:00ae	io_delay	
+DS:00d8	g_flag_title	byte: run title/intro (2f5e:2c44)
+DS:00d9	g_flag_protection	byte: run copy protection once
+DS:00dd	g_flag_briefing	byte: show briefing before flight
+DS:00de	g_flag_debrief	byte: show debrief after flight
+DS:00ec	g_obj_seg_00ec	segment of world objects
+DS:00ee	g_obj_list	head of world object list (link obj+4)
+DS:0104	g_autofire_space	repeat counter -> injects key 0x20
+DS:0105	g_autofire_enter	repeat counter -> injects key 0x0d
+DS:010e	g_cfg_byte7	unknown cfg byte (default 1)
+DS:010f	g_cfg_byte9	unknown cfg byte (default 1), read by 1068:b1ae
+DS:0110	g_eliminate_flicker	
+DS:0111	g_simple_mode	"simple" cmdline option
+DS:0112	g_cpu_type	86/186/286/... from 2cc5:0246
+DS:0115	g_target_cycle_req	set by Enter/a or s/'
+DS:0116	g_target_cycle_alt	1 for s/' (alternate target class)
+DS:0118	g_target	near ptr current locked target object (seg DS:00ec)
+DS:011a	g_target_prev	last target / view-7/8 subject
+DS:011c	g_player_obj	far ptr player object (seg at DS:011e)
+DS:0120	g_player_shadow	far ptr shadow object (player x,z, y=0, heading)
+DS:015c	g_video_class	0 CGA ..4 (compared ==4)
+DS:0162	g_screen_w	320
+DS:0164	g_screen_h	200
+DS:0166	g_planar	EGA planar flag
+DS:017c	g_mode_caps	byte[6]; bit1 hw page flip
+DS:01a2	g_crtc_start_low	
+DS:01aa	g_cga_nibble_map	byte[16]
+DS:01e7	g_fill_rows_tab	near fn[6]
+DS:01f3	g_viewport_tab	near fn[6]
+DS:020e	g_font4x6_seg	
+DS:0210	g_text_fg	
+DS:0211	g_text_bg	
+DS:028a	g_text4x6_bg_tab	near fn[6]
+DS:0296	g_text4x6_tab	near fn[6]
+DS:02a2	g_char4x6_unaligned_tab	near fn[6]
+DS:045a	g_hline_fn	
+DS:05ca	g_charprop_tab	near fn[6]
+DS:064a	g_blit_tab	near fn[6]
+DS:0656	g_ppb_shift	byte[6] log2 pixels/byte
+DS:065c	g_pix_mask	word[6]
+DS:066c	g_far_heap	heap struct (12 bytes)
+DS:0678	g_vram_heap	
+DS:0684	g_near_heap	
+DS:0690	g_aspect_x	long
+DS:0694	g_aspect_y	long
+DS:06c0	g_vertex_buf	far ptr, 16-byte vertex records
+DS:06f0	g_model_window_size	
+DS:06f2	g_model_window	
+DS:0773	g_div0_hooked	
+DS:0782	g_joyA	{u16 cx,cy; u8 xbit,ybit,mask;..} 8 bytes
+DS:078a	g_joyB	
+DS:0792	g_joy_count	
+DS:0796	g_rand_seed	
+DS:07ae	g_poly_handlers	poly type dispatch [5]
+DS:0e72	g_world_file_names	near ptrs "1991.w","1992.w","1993.w"
+DS:0e80	g_mission_code	far ptr seg:0 to native x86 code blob loaded from .s file; word table +0 briefing,+2 kill hook,+4 event hook,+6 debrief/eval
+DS:106e	g_menu_count	5
+DS:1070	g_menus	5 x 0x18 menu descriptors
+DS:2262	g_promo_thresholds	word[7] 1000,2000x5,1
+DS:2432	g_campaign_score_pct	byte[3] 80,100,130
+DS:282a	g_protection_passed	
+DS:282c	g_kbd_ring	64 bytes
+DS:2872	g_kbd_shift	
+DS:2873	g_kbd_alt	
+DS:2874	g_kbd_ctrl	
+DS:2878	g_kbd_type	
+DS:287a	g_key_down	byte[128]
+DS:28fb	g_kbd_ring_rd	
+DS:2c74	g_snd_drv_ptr	far
+DS:2c78	g_song_ptr	far
+DS:2c7c	g_snd_drv_names	char*[4] (dev 1..4)
+DS:2cb8	g_song_names	char*[4]
+DS:30c4	g_shake_x	
+DS:30c5	g_shake_y	
+DS:30cf	g_timer_installed	
+DS:30d0	g_frame_ticks	
+DS:30d2	g_loadout_custom	record+0x2c
+DS:314e	g_loadout	11 hardpoint weapon ids, record+0x2d
+DS:3172	g_weapon_stock	byte[13][7] per rank
+DS:3302	g_default_loadouts	word ptr[7] per rank
+DS:33a6	g_disk_set_35	"3.25" file present (3.5" disk labels)
+DS:33b1	g_pilot_slot	current slot 0..3
+DS:33b2	g_rank_tier_table	byte[7]
+DS:344a	g_option_table	5-byte {name, target, value}
+DS:b268	g_overhead_alt	32-bit overhead-view camera height (min 50)
+DS:b276	g_cockpit_panel_on	Backspace toggles
+DS:b27c	g_tracked_obj	[5]
+DS:b286	g_tracked_ttl	[5] bytes
+DS:b28c	g_tracked_view	[5]
+DS:b2a0	g_objpool_seg	
+DS:b2a6	g_objpool_top	
+DS:b73a	g_strings_bin	far ptr
+DS:b80a	g_scenario_count	
+DS:b80c	g_scenario_sel	
+DS:b80e	g_scenario_buf	far ptr scenario.bin
+DS:b84c	g_hud_msg	HUD message text (expiry DS:b846)
+DS:b8a6	g_strings2_bin	far ptr
+DS:b8c4	g_snd_drv_entry	far
+DS:ba18	g_weapon_stock_left	byte[13]
+DS:ba46	g_video_mode_req	requested mode from cfg/options (-1 = autodetect)
+DS:bab4	g_ejected	
+DS:bab5	g_view_subject	far ptr object camera follows (player or seat)
+DS:cd2e	g_camera	render camera/viewport struct
+DS:cd88	g_mission_end_time	sim loop exits when clock secs > this
+DS:cd8a	g_cam_x_cd8a	32-bit, then cd8e y, cd92 z (8 frac bits)
+DS:cd96	g_cam_yaw_cd96	cd98 pitch, cd9a roll (2880 units = 360 deg)
+DS:cd9c	g_zoom	6..12, default 7; HUD X(1<<(z-6))
+DS:d956	g_control_device	1 joystick, 2 keyboard, 3 mouse, 4 mouse2
+DS:d957	g_input_suppress	
+DS:d958	g_easy_landings	
+DS:d959	g_easy_landings_used	sticky this mission: score*2/3
+DS:d95a	g_score_disabled	score forced 0
+DS:d95b	g_cockpit_hud	view==1 and not ejected
+DS:d95c	g_stick_x	+-110
+DS:d95e	g_stick_y	+-110
+DS:d960	g_draw_cockpit	
+DS:d967	g_look_yaw	arrow-key look offset
+DS:d96d	g_look_pitch	
+DS:d96f	g_buttons	
+DS:d970	g_view_mode	0..15
+DS:d972	g_sound_device	0 quiet,1 pc,2 adlib,3 tandy,4 cms
+DS:d973	g_sound_flags	bit0 sound, bit1 engine, bit2 warnings (0 = quiet)
+DS:d974	g_player_dead	0 alive,1 crashing,2 dead
+DS:d975	g_view_w	
+DS:d977	g_view_h	
+DS:d979	g_view_cx	projection centre x
+DS:d97b	g_view_cy	projection centre y
+DS:d985	g_bytes_per_row	
+DS:d995	g_row_offset	row offset table [200]
+DS:db25	g_draw_seg	current draw segment
+DS:db27	g_page_seg	page segments [4]
+DS:db2f	g_screen_bmp	bitmap desc {flag,w,h,stride,seg}
+DS:db51	g_page_bytes	
+DS:db63	g_row_dirty	[200]
+DS:dc2b	g_row_dirty_prev	[200]
+DS:dcf3	g_vcaps	
+DS:dcf4	g_clip_x1	
+DS:dcf6	g_clip_x2	
+DS:dcf8	g_clip_y1	
+DS:dcfa	g_clip_y2	
+DS:dcfc	g_text_bg_on	
+DS:dcfd	g_font_4x6	far
+DS:dd01	g_font_prop	far
+DS:dd05	g_font_cyr	far
+DS:dd09	g_font_cur	far
+DS:de41	g_video_caps	bits 01 any, 0e EGA, 10 MCGA/VGA, 20 Tandy (1ec0:350e)
+DS:de43	g_is_vga	int10 1A00 returned VGA
+DS:de44	g_rv_world	
+DS:de46	g_cam_x_de46	long
+DS:de4a	g_cam_y	long
+DS:de4e	g_cam_z	long
+DS:de52	g_cam_yaw_de52	1/8 deg
+DS:de54	g_cam_pitch	
+DS:de56	g_cam_roll	
+DS:de58	g_rv_viewport	rect* {x,y,w,h}
+DS:de5a	g_zoom_shift	focal = 1<<zoom
+DS:de5c	g_rec_buf	
+DS:de5e	g_rec_buf_size	
+DS:de60	g_rv_view	
+DS:de64	g_obj_seg_de64	
+DS:de66	g_cam_matrix	Q14 3x3
+DS:de78	g_cam_matrix_inv	
+DS:decc	g_rv_overflow	
+DS:df2b	g_draw_list	sorted draw records
+DS:e021	g_rec_alloc	
+DS:e05c	g_codegen_ptr	
+DS:e064	g_codegen_ok	
+DS:e201	g_weapon_station	selected station; DS:e1eb[] defs, DS:e203[] counts, DS:e1e9 n stations, DS:e1e5 cur def
+DS:e22f	g_flares	
+DS:e230	g_chaff	
+DS:e2f9	g_terrain_detail	0..9 (, .)
+DS:e345	g_ai_wake_list	brain list sorted by wake time
+DS:e378	g_ai_cur	working copy of current AI brain
+DS:e386	g_mission_targets	5 near ptrs to mission target objects
+DS:e3a3	g_mission_result	4 crashed, 5 died of wounds, >2 = dead
+DS:e3a4	g_pilot_active	
+DS:e3a5	g_pilot_name	
+DS:e3c4	maybe_g_pilot_pravda_ok	record+0x20
+DS:e3c5	maybe_g_debrief_flag	selects square vs brag / funeral path
+DS:e3d5	g_num_waypoints	map waypoints (records 12 bytes at DS:e3d7)
+DS:e3d7	g_waypoints	12-byte xyz each
+DS:e447	g_cur_waypoint	
+DS:e462	g_player_brain	player brain block (+0x1b speed)
+DS:e5c3	g_mission_script	selected scenario script name e.g. "recon.s"
+DS:e5f8	g_landing_result	0 down/ejected 2 other field 3 home
+DS:e5f9	g_jammer_a	R
+DS:e5fa	g_jammer_b	E
+DS:e5fb	g_player_fm	far ptr flight-model state (34b6), loaded from su25.fmd; +0x23e G, +0x1a9 thrust, +0x2a6 status (7 stall)
+DS:e5ff	g_idle_counter	
+DS:e605	g_timer_ticks	u32 256 Hz
+DS:e609	g_cockpit_speed	0 slow 1 medium 2 fast
+DS:e60b	g_mission_score	long
+DS:e60f	g_pilot_total_score	long, record+0x21
+DS:e613	g_promotion_offered	
+DS:e614	g_mission_aborted	
+DS:e615	g_pilot_medals	bitmask, record+0x25
+DS:e616	g_mission_medals	
+DS:e617	g_pilot_win_streak	record+0x26
+DS:e618	g_pilot_campaigns_won	bitmask by year, record+0x27
+DS:e665	g_time_accel	T toggles; shift for clock dt
+DS:e666	g_detail	low/med/hi
+DS:e667	g_difficulty	index into DS:1dde/1de4/1e12 tables
+DS:e668	g_campaign_year	0..2 -> 1991.w/1992.w/1993.w
+DS:e669	g_weather	0..4 -> strings.bin 37+n
+DS:e67b	g_frame_dt	1/256 s
+DS:e67d	g_clock_sec	
+DS:e67f	g_clock_fine	32-bit, 1/256 s
+DS:e693	g_pilot_rank	0..6 Jr.Lt..Colonel, record+0x29
+DS:e694	g_pilot_promo_points	record+0x2a
+DS:e6d9	g_hud_color_idx	0..15
+DS:e6dd	g_hud_color	
+DS:e6e1	g_look_sx	
+DS:e6e3	g_look_sy	
+DS:e7f9	g_dmg_jammers	
+DS:e80e	g_pilot_slots	4 x 0x38 pilot records (saved in su25.cfg)
+DS:e95e	g_crit_err	

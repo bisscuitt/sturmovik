@@ -1,0 +1,25 @@
+# Sturmovik: a modern reimplementation of *Su-25 Stormovik* (EA, 1990)
+
+This is a work-in-progress Linux reimplementation of the 1990 DOS flat-shaded flight simulator, guided by reverse engineering of the original program.
+The engine is new code. **It needs your original game files**: put the original `SU25.*` files in `su25/`. They are EA copyright, so none of them are committed here.
+
+## Layout
+| path | what |
+|---|---|
+| `tools/ealib.py` | EALIB archive reader + LZSS decoder (`extract build/assets su25/SU25.[0-6]`) |
+| `tools/unexepack.py` | Microsoft EXEPACK unpacker for `SU25.EXE` |
+| `tools/pxpk.py` | PXPK picture → PNG |
+| `tools/pnt.py` | PNT 3D model → OBJ / preview render |
+| `tools/dosbox-headless.sh` | runs the original headless and silent (private Xvfb, no audio) for reference captures |
+| `tools/ghidra/` | Ghidra headless scripts (`SetDS.py`, `ExportDecomp.py`) |
+| `docs/` | plan, format specs, RE notes |
+| `build/` | generated: extracted assets, PNGs, models, Ghidra project, decomp dump, screenshots (git-ignored) |
+
+## Quick start
+```sh
+python3 tools/ealib.py extract build/assets su25/SU25.[0-6]
+python3 tools/unexepack.py su25/SU25.EXE build/re/SU25_UNP.EXE
+GH=~/ghidra/ghidra_11.0.3_PUBLIC/support/analyzeHeadless
+$GH build/re/ghidra su25 -import build/re/SU25_UNP.EXE -overwrite \
+    -scriptPath tools/ghidra -preScript SetDS.py 41d7 -postScript ExportDecomp.py build/re/decomp
+```
