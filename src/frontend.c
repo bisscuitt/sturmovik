@@ -887,6 +887,7 @@ bool weapons_loadout_screen(void)
 
 bool g_fe_title = false;   /* DS:00d8 */
 bool g_fe_protect = false; /* DS:00d9 */
+bool g_fe_roster_first = false; /* DS:00da at start (0 in the original) */
 
 int frontend_run(void)
 {
@@ -896,7 +897,7 @@ int frontend_run(void)
      * start and again after Esc in the roster (1068:0171, whatever DS:00d8 says); a failed
      * protection check ends the program (three misses: fatal_exit); once passed, DS:00d9 = 0. */
     enum { TITLE, ROSTER, PRAVDA, MISSIONS, BRIEFING } st = TITLE;
-    bool force_roster = false, force_pravda = false, show_title = g_fe_title;
+    bool force_roster = g_fe_roster_first, force_pravda = false, show_title = g_fe_title;
     for (;;) {
         switch (st) {
         case TITLE:

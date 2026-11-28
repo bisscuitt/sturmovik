@@ -26,7 +26,7 @@ bool debrief_screen(void);
  * loadout -> flight -> debrief (game_main). Returns 0 when the window was closed, 1 on quit. */
 int frontend_run(void);
 /* game_main's DS:00d8 (title sequence 2f5e:2c44) and DS:00d9 (copy protection 2f5e:2574) */
-extern bool g_fe_title, g_fe_protect;
+extern bool g_fe_title, g_fe_protect, g_fe_roster_first;
 
 /* selected mission (scenario.bin record) */
 extern char g_mission_file[16]; /* DS:e5c3 */
