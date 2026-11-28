@@ -190,6 +190,36 @@ static int key_queue_pop(void)
 }
 
 /* collect this frame's input: script events or SDL events */
+/* Gamepad extras (not in the original): triggers step the throttle like the '6' / '`' keys,
+ * a flight stick's throttle lever steps it towards the lever position, and the right stick
+ * pans the view like shift-arrows. Steps are rate-limited so they behave like held keys. */
+static void pad_extras(game_t *g)
+{
+    static uint64_t next_thr, next_look;
+    int lx, ly, up, down, abs_pct;
+    if (!plat_pad_extra(&lx, &ly, &up, &down, &abs_pct)) return;
+    uint64_t now = plat_ticks_ms();
+    if (now >= next_thr) {
+        int cur = (int)(fm_throttle(&g->fm) >> 8);
+        int k = 0;
+        if (up > 8000) k = '6';
+        else if (down > 8000) k = '`';
+        else if (abs_pct >= 0 && abs_pct > cur + 4) k = '6';
+        else if (abs_pct >= 0 && abs_pct < cur - 4) k = '`';
+        if (k && g_npending < 64) {
+            g_pending[g_npending++] = k;
+            next_thr = now + 100;
+        }
+    }
+    if (now >= next_look && (lx || ly)) {
+        int k = abs(lx) > abs(ly) ? (lx < 0 ? 0x4b01 : 0x4d01) : (ly < 0 ? 0x4801 : 0x5001);
+        if (g_npending < 64) {
+            g_pending[g_npending++] = k;
+            next_look = now + (abs(lx) > 24000 || abs(ly) > 24000 ? 40 : 90);
+        }
+    }
+}
+
 static void poll_input(game_t *g)
 {
     if (g_game_opts.script) {
@@ -219,7 +249,11 @@ static void poll_input(game_t *g)
         g_pending[g_npending++] = k;
     }
     int ax, ay;
-    if (g->control == CTRL_JOYSTICK && plat_pad_axes(&ax, &ay)) {
+    /* a pad plugged in or pulled out mid-mission switches the control mode */
+    bool pad = plat_pad_axes(&ax, &ay);
+    g->control = pad ? CTRL_JOYSTICK : CTRL_KEYBOARD;
+    if (pad) pad_extras(g);
+    if (g->control == CTRL_JOYSTICK && pad) {
         /* joy_read_axes 2d3d:007d: (raw - centre) * 128 / centre with a +-5 deadzone, here
          * scaled to the +-110 stick range the FM expects */
         int x = ax * 110 / 32767, y = ay * 110 / 32767;
@@ -256,14 +290,19 @@ static int wait_key(game_t *g)
             if (k > 0 || g_script_end || g_evi >= g_nev) return k;
         }
     }
+    plat_set_pad_menu(true); /* menu bar, pause and prompts: pad d-pad/A/B act as arrows/Enter/Esc */
     for (;;) {
         plat_present(g->fb);
         int k;
         if (!plat_poll_game(&k)) {
             g_quit = true;
+            plat_set_pad_menu(false);
             return 0;
         }
-        if (k) return k;
+        if (k) {
+            plat_set_pad_menu(false);
+            return k;
+        }
         plat_delay(10);
     }
 }

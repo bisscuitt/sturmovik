@@ -31,6 +31,13 @@ bool plat_poll_game(int *key_out);
 /* first connected gamepad (or joystick): left stick x/y in -32768..32767 (y positive = down /
  * stick pulled back... SDL convention: positive = down). False if none is connected. */
 bool plat_pad_axes(int *x, int *y);
+/* Pad extras for flight: right stick (look, dead-zoned), triggers 0..32767 (throttle up/down);
+ * for a plain joystick with a throttle lever, *throttle_abs = 0..100 %, else -1.
+ * False if no pad/joystick is connected. */
+bool plat_pad_extra(int *look_x, int *look_y, int *throttle_up, int *throttle_down, int *throttle_abs);
+/* Button layout for plat_poll_game: menu (arrows/Enter/Esc) while a modal menu or pause waits,
+ * flight otherwise. The front end's plat_poll_dos always uses the menu layout. */
+void plat_set_pad_menu(bool menu);
 uint64_t plat_ticks_ms(void);
 void plat_delay(uint32_t ms);
 int plat_screenshot(const framebuffer *fb, const char *png_or_ppm_path);
