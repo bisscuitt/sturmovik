@@ -1,0 +1,10 @@
+# sturmovik --fly-script: full throttle, rotate, gear up, banked turn, roll out
+# (the stick commands rates: centred stick holds the attitude)
+0 key 5
+430 stick 0 70
+470 stick 0 0
+650 key g
+900 stick 20 0
+940 stick 0 8
+1300 stick -20 0
+1340 stick 0 0

@@ -10,6 +10,7 @@ static unsigned long g_calls;
 unsigned long rng_calls(void) { return g_calls; }
 
 void rng_seed(uint16_t seed) { g_seed = seed ? seed : 1; }
+uint16_t rng_get_seed(void) { return g_seed; }
 
 void rng_script(const char *s)
 {

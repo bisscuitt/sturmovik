@@ -36,7 +36,8 @@ static void usage(void)
             "           the RNG just before the debrief; --raw-score N replaces entry 3\'s result (like\n"
             "           the test EXE build/re/SU25_SCORE10K.EXE does with 10000)\n"
             "       sturmovik --overlay-test | --mission-dump FILE.S   mission runtime checks (missiontool.c)\n"
-            "       sturmovik --view [--help]   3D world viewer (see view.c)\n");
+            "       sturmovik --view [--help]   3D world viewer (see view.c)\n"
+            "       sturmovik --fly | --fly-script FILE   flight-model dev mode (see view.c)\n");
 }
 
 int main(int argc, char **argv)
@@ -49,7 +50,7 @@ int main(int argc, char **argv)
     unsigned seed = 1;
     bool headless = false;
     for (int i = 1; i < argc; i++)
-        if (!strcmp(argv[i], "--view")) return view_main(argc, argv);
+        if (!strcmp(argv[i], "--view") || !strcmp(argv[i], "--fly") || !strcmp(argv[i], "--fly-script")) return view_main(argc, argv);
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--overlay-test") || !strcmp(argv[i], "--mission-dump")) return missiontool_main(argc, argv);
     for (int i = 1; i < argc; i++) {

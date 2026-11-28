@@ -15,7 +15,7 @@ The new engine is C17 + SDL3. It renders the original 320×200, 256-colour look 
 - [x] PNT models → OBJ + preview (`tools/pnt.py`, 106 models; faces+BSP live in the EXE)
 - [x] fonts (`tools/fnt.py`), cockpit masks (`tools/msk.py`); `frg-*.bin` unused by the game
 - [x] worlds `*.w` + missions `*.S` (`tools/world.py`, `tools/mission.py`; .S = placement stream + native x86 hook blob), `scenario.bin`
-- [~] `su25.fmd` (live flight-model state block) / `su25.fme` (16 curves): loaders found, fields mostly unknown
+- [x] `su25.fmd` (live flight-model state block) / `su25.fme` (16 envelope curves): `docs/formats/fmd.md`
 - [ ] music `*.SNG` + `ADLDRIVE.DRV` (play via OPL emulation)
 
 ## Phase 2: Analysis ✅ (first pass)
@@ -45,6 +45,7 @@ Front end (`src/gfx.c`, `text.c`, `input.c`, `rng.c`, `career.c`, `mission.c`, `
 
 3D renderer (`feature/renderer`): `src/exe.c` (EXEPACK unpack of the user's SU25.EXE), `fixmath.c`, `model.c` (PNT + EXE faces/trees via descriptors), `world.c` (the renderer's view of the mission loader's objects), `render.c` (render_view: camera, frustum, grid, LOD, sort, horizon), `render_obj.c` (draw_object: shift-table/CSD vertex transform, side cache, draw tree, clip, primitives), `raster.c` (2D primitives, emulator-verified byte-identical to the original), `view.c` (`sturmovik --view`: headless `--shot` or fly-cam).
 - Outside views of the RECON airbase match DOSBox structurally (same objects, colours, draw order, horizon, stars); differences are a few pixels on edges plus a handful of far ground objects (see subsystems.md §4 "Renderer details" and the open list below).
+Flight model (`feature/flight-model`): `src/fm.c` is an exact port of seg 34b6 (bit-identical to the original under emulation, `tests/fm/run.sh`); `sturmovik --fly` / `--fly-script` (view.c) flies it with the renderer.
 - Open: far forests/rivers crossing a side plane differ from the original (clipper arithmetic being ported exactly); control tower position; type-4 far callbacks (RUNWAY lights?, EXPLOSIO); pre-draw hooks (SU25/HOKUM/KC135/BRDM parts) and rotating parts (0x07 nodes); the image cache; the per-frame time-slicing (a still frame equals the stride-1 frame).
 1. platform: window, 8-bit framebuffer + palette, input, timer, OPL audio
 2. assets: C ports of the Python decoders
@@ -68,3 +69,9 @@ Higher resolution and widescreen via an optional GL renderer, remappable control
 - **Per frame.** `mission_notify_kill(obj_id)` when an object dies (calls entry 1 only for slot objects), `mission_notify_event(code)` for the event hook. The mission end time DS:cd88 is game-loop state (0xffff at start, clock+4 s after death, 0 for Ctrl-Q).
 - **End.** Set `g_career.fate` (DS:e3a3), `ditched` (DS:bab4), `damage`, `kills`, `superior`, `mission_score` (in-flight points), then `mission_evaluate_end(&in)` with the player position and FM status, then `debrief_screen()` (front end) which runs entry 3, `mission_score`, the pictures and the report; afterwards mission select if `g_career.p.active`, else the roster.
 - **RNG.** All calls go through rng.c in the game's order; `--picks` needs 12 (13 without Pravda) values for mission_init before the first placement pick, see `tools/frontend_regress.sh`.
+
+## Hand-off: flight model → game loop / HUD (`src/fm.h`)
+- **Create.** After mission_init: `fm_place(&fm, start.x<<8, desc_su25+0x28, start.z<<8, heading)` then `fm_init(&fm, fmd, fme, gear = desc+0x28, extra_fuel = g_stores.fuel_bonus)`; set `world_min/max_x/z` (0 .. DS:1dfa/1e06[year]), `clock`, `+0x298` (the first dt) and the hooks: `collide` (32e6:014e, still to port; default none = flat ground), `runway_a/b` (1068:7d7e/7c52 distances to the mission's runway lists, <= 0 = on a runway; default "no runway" = every touchdown is a crash), `near_home` (7cdb), `message`, `sfx`.
+- **Per frame** (game_main order: input, then player_aircraft_update): `fm_set_stick(x, y)` with the DS:d95c/d95e semantics (±110; keyboard control nudges by 36), keys the in-flight switch does not handle → `fm_key`, set `fm.clock`/`clock_sec` from the game clock and call `fm_update` (or `fm_step(ticks)`). The return value is +0x2a0: an object id means a collision (player_aircraft_update then kills/explodes). Status 1→ landing sfx, 2 → crash (`fm_status`). Damage: `fm_damage(what, pct)`, stick limits `stick_lim[]`, offsets `trim_x/y`, `ejected`.
+- **Outputs.** Player object: `fm_x/y/z`, `fm_heading/pitch/roll` (1/8 deg) → renderer `robj`; `fm_gear_down` → OBJ_GEAR; shadow = x, 0, z, heading. HUD: `fm_speed_kts` (SPD), `fm_gload` (G = (v*100+0x6400)/100/256), `fm_climb`, `fm_fuel`, `fm_thrust`/`fm_throttle`, `fm_brakes`, `fm_airbrake`, `fm_ground_height`; raw fields via `fm_l/fm_w` (fmd.md).
+- **Frame time matters.** The original caps updates at >= 5 ticks; with exactly 5 ticks per frame the aircraft never rotates. Feed the real elapsed ticks (as `--fly` does) rather than a constant 5.

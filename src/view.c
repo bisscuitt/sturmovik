@@ -7,7 +7,15 @@
  *                    [--shot OUT.ppm] [--headless]
  *
  * Interactive: arrows turn, PgUp/PgDn pitch, A/Z altitude, W/S move, F1/F2/F4/F5/F9 views,
- * +/- zoom, Backspace panel, P print camera, Esc quit. */
+ * +/- zoom, Backspace panel, P print camera, Esc quit.
+ *
+ * Flight-model dev mode (src/fm.c; the player starts parked at the mission start):
+ *   sturmovik --fly [view options]      arrows nudge the stick by 36 like the original's keyboard
+ *       control (Up = push), keypad 5 / Space centres it; 1-5 throttle presets, ] [ throttle +/-,
+ *       g gear, b brakes, v airbrake; F1/F2/F4/F5/F9 views, Esc quit
+ *   sturmovik --fly-script FILE [--frames N] [--csv OUT.csv] [--shot OUT.ppm] [view options]
+ *       headless, --ticks N (default 6) per frame; FILE lines "FRAME key K" / "FRAME stick X Y" (# comments);
+ *       writes a CSV trace and the last frame. */
 #include "view.h"
 
 #include <stdio.h>
@@ -19,6 +27,7 @@
 #include "ealib.h"
 #include "exe.h"
 #include "fixmath.h"
+#include "fm.h"
 #include "model.h"
 #include "pic.h"
 #include "platform.h"
@@ -100,6 +109,93 @@ static void make_camera(viewer *v, rcamera *c)
     c->vh = (v->mode == CAM_COCKPIT && v->panel) ? 131 : 199;
 }
 
+/* ------------------------------------------------------------------ --fly */
+typedef struct {
+    int frame, key, sx, sy; /* key 0 = stick event */
+} fly_ev;
+
+static int fly_load_script(const char *path, fly_ev **out)
+{
+    FILE *fp = fopen(path, "r");
+    if (!fp) return -1;
+    int n = 0, cap = 0;
+    fly_ev *ev = NULL;
+    char line[256];
+    while (fgets(line, sizeof line, fp)) {
+        char cmd[16], arg[16];
+        int fr, x = 0, y = 0;
+        if (line[0] == '#' || sscanf(line, "%d %15s", &fr, cmd) != 2) continue;
+        fly_ev e = {fr, 0, 0, 0};
+        if (!strcmp(cmd, "key") && sscanf(line, "%*d %*s %15s", arg) == 1)
+            e.key = (arg[0] == '0' && arg[1] == 'x') ? (int)strtol(arg, NULL, 16) : (unsigned char)arg[0];
+        else if (!strcmp(cmd, "stick") && sscanf(line, "%*d %*s %d %d", &x, &y) == 2)
+            e.sx = x, e.sy = y;
+        else
+            continue;
+        if (n == cap) {
+            cap = cap ? cap * 2 : 64;
+            fly_ev *g = realloc(ev, sizeof *ev * (size_t)cap);
+            if (!g) break;
+            ev = g;
+        }
+        ev[n++] = e;
+    }
+    fclose(fp);
+    *out = ev;
+    return n;
+}
+
+/* fm_create on the parked player; world bounds DS:e62f..e641 as mission_init 1068:aad5 sets
+ * them: 0 .. DS:1dfa/1e06[year] */
+static void fly_init(fm_t *f, int year, int32_t x, int32_t y, int32_t z, int heading)
+{
+    size_t nd = 0, ne = 0;
+    uint8_t *fmd = ea_load("su25.fmd", &nd), *fme = ea_load("su25.fme", &ne);
+    memset(f, 0, sizeof *f);
+    fm_place(f, x, y, z, heading);
+    if (!fmd || fm_init(f, fmd, (int)nd, fme, (int)ne, (uint16_t)y, 0) != 0) fprintf(stderr, "su25.fmd missing\n");
+    free(fmd);
+    free(fme);
+    int yi = (year - 1991) & 3;
+    f->world_min_x = f->world_min_z = 0;
+    f->world_max_x = (int32_t)exe_u32(exe_dsa((uint16_t)(0x1dfa + 4 * yi)));
+    f->world_max_z = (int32_t)exe_u32(exe_dsa((uint16_t)(0x1e06 + 4 * yi)));
+    f->clock = 0x1000;
+    f->clock_sec = 0x10;
+    f->b[0x298] = (uint8_t)(f->clock - 5); /* +0x298: clock of the last update */
+    f->b[0x299] = (uint8_t)((f->clock - 5) >> 8);
+}
+
+static int32_t fly_runway(void *u) { return -1; } /* no runway lists yet: land anywhere */
+
+static void fly_sync(const fm_t *f, robj *pl, robj *sh)
+{
+    pl->x = fm_x(f);
+    pl->y = fm_y(f);
+    pl->z = fm_z(f);
+    pl->yaw = (int16_t)fm_heading(f);
+    pl->pitch = (int16_t)fm_pitch(f);
+    pl->roll = (int16_t)fm_roll(f);
+    if (fm_gear_down(f)) pl->flags |= OBJ_GEAR;
+    else pl->flags &= ~OBJ_GEAR;
+    if (sh) {
+        sh->x = pl->x;
+        sh->z = pl->z;
+        sh->yaw = pl->yaw;
+    }
+}
+
+static void fly_csv_row(FILE *fp, int frame, const fm_t *f)
+{
+    if (!fp) return;
+    fprintf(fp, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", frame, (int)f->clock, (int)fm_x(f),
+            (int)fm_y(f), (int)fm_z(f), fm_heading(f), fm_pitch(f), fm_roll(f), fm_status(f), (int)fm_speed(f),
+            fm_speed_kts(f), (int)fm_climb(f), (int)fm_gload(f), (int)fm_l(f, 0x21e), (int)fm_thrust(f),
+            (int)fm_throttle(f), (int)fm_fuel(f), fm_gear_down(f));
+}
+
+static int clamp_stick(int v) { return v < -110 ? -110 : v > 110 ? 110 : v; }
+
 static bool parse3(const char *s, int32_t *a, int32_t *b, int32_t *c)
 {
     long x, y, z;
@@ -111,6 +207,9 @@ static bool parse3(const char *s, int32_t *a, int32_t *b, int32_t *c)
 int view_main(int argc, char **argv)
 {
     const char *data = "su25", *mission = NULL, *shot = NULL, *cam = "cockpit";
+    const char *fly_script = NULL, *csv = NULL;
+    bool fly = false;
+    int frames = 0, fly_dt = 6;
     int over_alt = 1000, year = 1991, variant = 0, tod = 0, zoom = 7, detail = 2;
     unsigned seed = 2; /* mission_init order: lands RECON/TANKS/FUEL 1991 at Brody like the DOSBox captures */
     bool headless = false, overlay = false, noplayer = false, have_pos = false, have_hpr = false, have_start = false;
@@ -118,6 +217,11 @@ int view_main(int argc, char **argv)
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *n = i + 1 < argc ? argv[i + 1] : NULL;
         if (!strcmp(a, "--view")) continue;
+        else if (!strcmp(a, "--fly")) fly = true;
+        else if (!strcmp(a, "--fly-script") && n) fly = true, fly_script = argv[++i], headless = true;
+        else if (!strcmp(a, "--frames") && n) frames = atoi(argv[++i]);
+        else if (!strcmp(a, "--ticks") && n) fly_dt = atoi(argv[++i]);
+        else if (!strcmp(a, "--csv") && n) csv = argv[++i];
         else if (!strcmp(a, "--data") && n) data = argv[++i];
         else if (!strcmp(a, "--year") && n) year = atoi(argv[++i]);
         else if (!strcmp(a, "--mission") && n) mission = argv[++i];
@@ -138,7 +242,8 @@ int view_main(int argc, char **argv)
         else {
             fprintf(stderr, "usage: sturmovik --view [--data DIR] [--year 1991] [--mission recon.s] [--variant N] [--seed N]\n"
                             "        [--tod 0..4] [--detail 0..2] [--alt 1000] [--cam cockpit|panel|chase|side|side2|front|reverse|over|free] [--zoom 7]\n"
-                            "        [--start X,Z,HEADING] [--pos X,Y,Z] [--hpr YAW,PITCH,ROLL] [--shot OUT.ppm] [--headless] [--cockpit] [--noplayer]\n");
+                            "        [--start X,Z,HEADING] [--pos X,Y,Z] [--hpr YAW,PITCH,ROLL] [--shot OUT.ppm] [--headless] [--cockpit] [--noplayer]\n"
+                            "       sturmovik --fly | --fly-script FILE [--frames N] [--csv OUT.csv] [view options]\n");
             return 2;
         }
     }
@@ -190,6 +295,25 @@ int view_main(int argc, char **argv)
     if (tod == 1 || tod == 2) v.stars = rworld_add(&w, model_desc_by_name("stars"), 0, 0, 0, 0, true);
     rworld_build(&w);
 
+    static fm_t fmst;
+    fly_ev *fev = NULL;
+    int nfev = 0, fevi = 0, frame = 0;
+    FILE *csvf = NULL;
+    if (fly) {
+        fly_init(&fmst, year, px, exe_u16(exe_dsa(su25) + 0x28), pz, heading);
+        fmst.hooks.runway_a = fly_runway;
+        fly_sync(&fmst, v.player, v.shadow);
+        if (fly_script && (nfev = fly_load_script(fly_script, &fev)) < 0) {
+            fprintf(stderr, "cannot read %s\n", fly_script);
+            return 1;
+        }
+        if (fly_script && !frames) frames = nfev ? fev[nfev - 1].frame + 500 : 1000;
+        if (csv && (csvf = fopen(csv, "w")))
+            fprintf(csvf, "frame,clock,x,y,z,heading,pitch,roll,status,speed,kts,climb,g,aoa,thrust,throttle,fuel,gear\n");
+    }
+    uint64_t fly_t0 = 0;
+    int32_t fly_ticks = 0;
+
     if (!strcmp(cam, "cockpit")) v.mode = CAM_COCKPIT, v.panel = false;
     else if (!strcmp(cam, "panel")) v.mode = CAM_COCKPIT;
     else if (!strcmp(cam, "chase")) v.mode = CAM_CHASE;
@@ -220,7 +344,33 @@ int view_main(int argc, char **argv)
 
     if (plat_init("Sturmovik view", 3, headless || shot) != 0) return 1;
     bool quit = false;
+    if (fly && !fly_script) fly_t0 = plat_ticks_ms();
     while (!quit) {
+        if (fly && fly_script) {
+            for (; frame < frames; frame++) {
+                for (; fevi < nfev && fev[fevi].frame <= frame; fevi++) {
+                    if (fev[fevi].key) fm_key(&fmst, fev[fevi].key);
+                    else fm_set_stick(&fmst, fev[fevi].sx, fev[fevi].sy);
+                }
+                fm_step(&fmst, fly_dt);
+                fly_csv_row(csvf, frame, &fmst);
+            }
+            fly_sync(&fmst, v.player, v.shadow);
+            fprintf(stderr, "fly: %d frames, status %d, pos %d,%d,%d hdg %d pitch %d roll %d, %d kts, fuel %d\n", frame,
+                    fm_status(&fmst), (int)(fm_x(&fmst) >> 8), (int)(fm_y(&fmst) >> 8), (int)(fm_z(&fmst) >> 8),
+                    fm_heading(&fmst), fm_pitch(&fmst), fm_roll(&fmst), fm_speed_kts(&fmst), (int)(fm_fuel(&fmst) >> 8));
+            if (!shot) break;
+        } else if (fly) {
+            int32_t due = (int32_t)((plat_ticks_ms() - fly_t0) * 256 / 1000);
+            int d = (int)(due - fly_ticks);
+            if (d >= 5) { /* frame_wait_min_ticks: at most ~51 updates per second */
+                if (d > 64) d = 64;
+                fly_ticks = due;
+                fm_step(&fmst, d);
+                fly_csv_row(csvf, frame++, &fmst);
+            }
+            fly_sync(&fmst, v.player, v.shadow);
+        }
         rcamera c;
         make_camera(&v, &c);
         bool hide = v.mode == CAM_COCKPIT || noplayer;
@@ -240,7 +390,27 @@ int view_main(int argc, char **argv)
         plat_present(&g_fb);
         int key;
         if (!plat_poll(&key)) break;
-        if (key && v.mode != CAM_FREE && key != SDLK_F1 && key != SDLK_F2 && key != SDLK_F4 && key != SDLK_F5 &&
+        if (fly && key) {
+            int k = 0, sx = fmst.stick_x, sy = fmst.stick_y;
+            bool used = true;
+            switch (key) {
+            case SDLK_UP: sy = clamp_stick(sy - 36); break;
+            case SDLK_DOWN: sy = clamp_stick(sy + 36); break;
+            case SDLK_LEFT: sx = clamp_stick(sx - 36); break;
+            case SDLK_RIGHT: sx = clamp_stick(sx + 36); break;
+            case SDLK_KP_5: case SDLK_SPACE: sx = sy = 0; break;
+            case ']': k = 0x36; break;
+            case '[': k = 0x60; break;
+            default:
+                if ((key >= '1' && key <= '5') || key == 'g' || key == 'b' || key == 'v') k = key;
+                else used = false;
+                break;
+            }
+            fm_set_stick(&fmst, sx, sy);
+            if (k) fm_key(&fmst, k);
+            if (used) key = 0;
+        }
+        if (key && !fly && v.mode != CAM_FREE && key != SDLK_F1 && key != SDLK_F2 && key != SDLK_F4 && key != SDLK_F5 &&
             key != SDLK_F9 && key != SDLK_BACKSPACE && key != SDLK_ESCAPE && key != '+' && key != '-' && key != '=') {
             v.free = c;
             v.mode = CAM_FREE;
@@ -274,6 +444,8 @@ int view_main(int argc, char **argv)
         plat_delay(16);
     }
     plat_shutdown();
+    if (csvf) fclose(csvf);
+    free(fev);
     if (cp.px) pic_free(&cp);
     rworld_free(&w);
     wscene_free(&sc);
