@@ -66,13 +66,24 @@ void plat_present(const framebuffer *fb)
     SDL_RenderPresent(g_ren);
 }
 
+/* Auto-repeat of Enter/Esc would skip whole screens (the original flushes the
+ * BIOS buffer on screen entry); other keys keep repeating like DOS typematic. */
+static bool drop_repeat(const SDL_KeyboardEvent *k)
+{
+    return k->repeat && (k->key == SDLK_RETURN || k->key == SDLK_KP_ENTER || k->key == SDLK_ESCAPE);
+}
+
 bool plat_poll(int *key_out)
 {
     SDL_Event e;
     *key_out = 0;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_EVENT_QUIT) return false;
-        if (e.type == SDL_EVENT_KEY_DOWN && !*key_out) *key_out = (int)e.key.key;
+        /* one key per call: later events stay queued for the next poll */
+        if (e.type == SDL_EVENT_KEY_DOWN && !drop_repeat(&e.key)) {
+            *key_out = (int)e.key.key;
+            if (*key_out) break;
+        }
     }
     return true;
 }
@@ -117,7 +128,10 @@ bool plat_poll_dos(int *key_out)
     *key_out = 0;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_EVENT_QUIT) return false;
-        if (e.type == SDL_EVENT_KEY_DOWN && !*key_out) *key_out = dos_code(e.key.key, e.key.mod);
+        if (e.type == SDL_EVENT_KEY_DOWN && !drop_repeat(&e.key)) {
+            *key_out = dos_code(e.key.key, e.key.mod);
+            if (*key_out) break;
+        }
     }
     return true;
 }
@@ -181,7 +195,9 @@ bool plat_poll_game(int *key_out)
     while (SDL_PollEvent(&e)) {
         switch (e.type) {
         case SDL_EVENT_QUIT: return false;
-        case SDL_EVENT_KEY_DOWN: *key_out = game_code(&e.key); break;
+        case SDL_EVENT_KEY_DOWN:
+            if (!drop_repeat(&e.key)) *key_out = game_code(&e.key);
+            break;
         case SDL_EVENT_GAMEPAD_ADDED:
             if (!g_pad) g_pad = SDL_OpenGamepad(e.gdevice.which);
             break;
