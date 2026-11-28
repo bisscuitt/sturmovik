@@ -347,12 +347,22 @@ static void world_build(game_t *g)
     rworld *w = &g->world;
     render_set_detail(g_career.detail);
     rworld_init(w, 0x43080, 0x43080);
+    rworld_set_stride(w, 8); /* alloc_render_context 1068:154e: stride 8, cache 50 */
     g->tod = g_career.weather % 5;
     w->sky = k_sky[g->tod];
     w->ground = k_ground[g->tod];
     g->nobjmap = g_mis.nobj + 1;
     g->objmap = calloc((size_t)g->nobjmap, sizeof *g->objmap);
-    /* mission_load_world: the player (global list) and its shadow first */
+    /* creation order = list order (the global list and the grid cells are time-sliced by position):
+     * game_main's pools, eject_objects_init 1068:de9a (seat 0xaa2e and canopy 0x527c, hidden),
+     * then mission_init's STARS and SPHERES, then mission_load_world's player and shadow and the
+     * mission's objects */
+    weapons_world_add(g); /* projectile/explosion/decoy/smoke/crater pools (game_main 1068:0006) */
+    g->seat = rworld_add(w, 0xaa2e, 0, 0, 0, 0, true);
+    g->canopy = rworld_add(w, 0x527c, 0, 0, 0, 0, true);
+    g->seat->flags &= ~OBJ_ACTIVE;
+    g->canopy->flags &= ~OBJ_ACTIVE;
+    render_add_sky_objects(w, g->tod, g_career.detail, &g->stars, &g->spheres);
     uint16_t su25 = model_desc_by_name("su25"), su25sh = model_desc_by_name("su25sh");
     mis_obj *p = &g_mis.obj[0];
     g->player = rworld_add(w, su25, p->x, exe_u16(exe_dsa(su25) + 0x28), p->z, p->heading, true);
@@ -360,21 +370,24 @@ static void world_build(game_t *g)
     g->shadow = rworld_add(w, su25sh, p->x, 0, p->z, p->heading, true);
     g->objmap[1] = g->player;
     g->objmap[2] = g->shadow;
+    /* populated groups (populate_group 1068:8fa5): the group object takes its place in the chain
+     * when its first member is created (group_begin 1ec0:4e6c), members are its children */
+    int ng = g_mis.ngroups;
+    robj **grp = calloc((size_t)(ng ? ng : 1), sizeof *grp);
     for (int i = 2; i < g_mis.nobj; i++) {
         const mis_obj *o = &g_mis.obj[i];
         if (!o->desc) continue;
-        g->objmap[i + 1] = rworld_add(w, o->desc, o->x, o->y, o->z, o->heading, o->global);
+        robj *gp = NULL;
+        if (o->group >= 0 && o->group < ng && o->group < RW_MAX_GROUPS) {
+            if (!grp[o->group]) grp[o->group] = rworld_group_begin(w);
+            gp = grp[o->group];
+        }
+        if (gp && !o->global) g->objmap[i + 1] = rworld_add_child(w, gp, o->desc, o->x, o->y, o->z, o->heading);
+        else g->objmap[i + 1] = rworld_add(w, o->desc, o->x, o->y, o->z, o->heading, o->global);
     }
-    /* eject_objects_init 1068:de9a: seat (0xaa2e) and canopy (0x527c), hidden */
-    g->seat = rworld_add(w, 0xaa2e, 0, 0, 0, 0, true);
-    g->canopy = rworld_add(w, 0x527c, 0, 0, 0, 0, true);
-    g->seat->flags &= ~OBJ_ACTIVE;
-    g->canopy->flags &= ~OBJ_ACTIVE;
-    weapons_world_add(g); /* projectile/explosion/decoy/smoke/crater pools (game_main 1068:0006) */
-    /* apply_time_of_day: STARS at evening/night with HIGH detail */
-    g->stars = NULL;
-    if ((g->tod == 1 || g->tod == 2) && g_career.detail > 1)
-        g->stars = rworld_add(w, model_desc_by_name("stars"), 0, 0, 0, 0, true);
+    for (int k = 0; k < ng; k++)
+        if (grp[k]) rworld_group_end(w, grp[k]);
+    free(grp);
     rworld_build(w);
     weapons_world_built(g);
 }
@@ -391,19 +404,22 @@ static void world_free(game_t *g)
  * the renderer's world again and carry the moving objects over */
 static void world_rebuild(game_t *g)
 {
-    /* every object before the stars is added in the same order, so carry them over by index
-     * (moving objects, wrecks, projectiles, explosions...) */
-    int n = g->stars ? (int)(g->stars - g->world.pool) : g->world.npool;
+    /* every object is added in the same order, so carry the state over by index (moving
+     * objects, wrecks, projectiles, explosions...); STARS/SPHERES/groups are made anew */
+    int n = g->world.npool;
     robj *save = malloc(sizeof *save * (size_t)(n ? n : 1));
     memcpy(save, g->world.pool, sizeof *save * (size_t)n);
     bool subj_seat = g->subject == g->seat;
     world_free(g);
     world_build(g);
-    int m = g->stars ? (int)(g->stars - g->world.pool) : g->world.npool;
+    int m = g->world.npool;
     for (int i = 0; i < n && i < m; i++) {
-        robj *next = g->world.pool[i].next;
-        g->world.pool[i] = save[i];
-        g->world.pool[i].next = next;
+        robj *o = &g->world.pool[i];
+        if (o == g->stars || o == g->spheres || (o->flags & OBJ_GROUP)) continue;
+        o->desc = save[i].desc;
+        o->flags = save[i].flags & ~(OBJ_QUEUED | OBJ_SKIPONCE | OBJ_PARTIAL);
+        o->x = save[i].x, o->y = save[i].y, o->z = save[i].z;
+        o->yaw = save[i].yaw, o->pitch = save[i].pitch, o->roll = save[i].roll;
     }
     free(save);
     g->subject = subj_seat ? g->seat : g->player;
@@ -573,17 +589,47 @@ static void player_update(game_t *g)
 
 /* ------------------------------------------------------------------ views */
 
+/* the chase view's roll: the subject's roll 16 samples (8 ticks apart) ago, approached at
+ * 240/256 per tick (maybe_reset_rate_history 2ea2:03aa, maybe_update_rate_history 2ea2:03cf) */
+static struct {
+    int16_t hist[16];  /* DS:b6c0 */
+    uint32_t next;     /* DS:b6e2 */
+    uint16_t last;     /* DS:b6e0 */
+    int16_t roll;      /* DS:d965 */
+} g_rate;
+
+static void rate_reset(const game_t *g)
+{
+    g_rate.roll = 0;
+    g_rate.next = g->clock;
+    memset(g_rate.hist, 0, sizeof g_rate.hist);
+}
+
+static void rate_update(const game_t *g)
+{
+    while (g_rate.next + 8 <= g->clock) {
+        g_rate.next += 8;
+        memmove(g_rate.hist, g_rate.hist + 1, sizeof g_rate.hist - sizeof g_rate.hist[0]);
+        g_rate.hist[15] = g->subject->roll;
+    }
+    int16_t dt = (int16_t)((uint16_t)g->clock - g_rate.last);
+    if (!dt) dt = 1;
+    int16_t v = (int16_t)(dt * 0xf0), sg = v < 0 ? -1 : 0;
+    int16_t step = (int16_t)(((int16_t)((v ^ sg) - sg) >> 8 ^ sg) - sg);
+    g_rate.roll = geom_angle_approach(step, g_rate.hist[0], g_rate.roll);
+    g_rate.last = (uint16_t)g->clock;
+}
+
 static void set_view_mode(game_t *g, int mode) /* 1068:1593 */
 {
     switch (mode) {
-    case VIEW_TRACK: {
+    case VIEW_TRACK: { /* the camera stays at subject + rotate2d(yaw)(100, 2500), y = 15 units */
         g->view_mode = VIEW_TRACK;
-        int32_t x = 100, z = 2500;
-        int32_t c = fx_cos(g->subject->yaw), s = fx_sin(g->subject->yaw);
-        int32_t nx = (x * c - z * s) >> 14, nz = (x * s + z * c) >> 14; /* rotate2d 1ec0:79f5 */
-        g->cam.x = g->subject->x + (nx << 8);
+        int16_t x = 100, z = 2500;
+        geom_rotate2d(g->subject->yaw, &x, &z);
+        g->cam.x = g->subject->x + (int32_t)((uint32_t)(int32_t)x << 8);
         g->cam.y = 0xf00;
-        g->cam.z = g->subject->z + (nz << 8);
+        g->cam.z = g->subject->z + (int32_t)((uint32_t)(int32_t)z << 8);
         break;
     }
     case VIEW_OVERHEAD:
@@ -594,6 +640,7 @@ static void set_view_mode(game_t *g, int mode) /* 1068:1593 */
             g->overhead_alt = 1000;
         }
         g->view_mode = VIEW_OVERHEAD;
+        render_track(&g->world, g->subject); /* 1068:15f2 */
         break;
     case VIEW_TO_TARGET: case VIEW_FROM_TARGET: case VIEW_TARGET:
         if (g->target_prev) g->view_mode = mode;
@@ -601,26 +648,19 @@ static void set_view_mode(game_t *g, int mode) /* 1068:1593 */
     default: g->view_mode = mode; break;
     }
     g->cockpit_hud = !g->ejected && g->view_mode == VIEW_COCKPIT;
+    rate_reset(g);
     g->look_pitch = g->look_yaw = 0;
     hud_look_reset(); /* DS:e6e5 = 1 */
+    render_view_switch(&g->world); /* view_flush_cache, one frame at stride 1 */
 }
 
-static void rot2d(int a, int32_t *x, int32_t *z)
+/* rotate2d 1ec0:79f5 about DS:0106 = (0,0) on 16-bit units, then << 8 onto the subject */
+static void cam_offset(const robj *S, int a, int16_t x, int16_t z, rcamera *c)
 {
-    int32_t c = fx_cos(a), s = fx_sin(a);
-    int32_t nx = (*x * c - *z * s) >> 14, nz = (*x * s + *z * c) >> 14;
-    *x = nx;
-    *z = nz;
-}
-
-/* maybe_bearing_pitch_to_obj 1ec0:5854 (approximation with libm) */
-static void bearing_to(int32_t fx, int32_t fy, int32_t fz, int32_t tx, int32_t ty, int32_t tz, int *yaw, int *pitch)
-{
-    double dx = (double)(tx - fx), dy = (double)(ty - fy), dz = (double)(tz - fz);
-    double a = atan2(-dx, dz) * 1440.0 / M_PI;
-    double p = atan2(dy, sqrt(dx * dx + dz * dz)) * 1440.0 / M_PI;
-    *yaw = fx_angle_norm((int)lround(a));
-    *pitch = fx_angle_norm((int)lround(p));
+    geom_rotate2d(a, &x, &z);
+    c->x = S->x + (int32_t)((uint32_t)(int32_t)x << 8);
+    c->y = S->y;
+    c->z = S->z + (int32_t)((uint32_t)(int32_t)z << 8);
 }
 
 /* camera by view mode: game_main 1068:0c35..11d4 */
@@ -631,50 +671,54 @@ static void make_camera(game_t *g)
     g->zoom_bias = 0;
     int yaw = 0, pitch = 0, roll = 0;
     switch (g->view_mode) {
-    case VIEW_CHASE: {
+    case VIEW_CHASE: /* 1068:0c98: 150 units behind, roll = the turn rate history DS:d965 */
         g->zoom_bias = 1;
-        int32_t x = 0, z = -150;
-        rot2d(S->yaw, &x, &z);
-        c->x = S->x + (x << 8); c->y = S->y; c->z = S->z + (z << 8);
+        rate_update(g);
+        cam_offset(S, S->yaw, 0, -150, c);
         yaw = S->yaw;
+        roll = g_rate.roll;
         break;
-    }
     case VIEW_COCKPIT:
         c->x = S->x; c->y = S->y; c->z = S->z;
         yaw = S->yaw; pitch = S->pitch; roll = S->roll;
         break;
-    case VIEW_TRACK:
+    case VIEW_TRACK: { /* 1068:0c63: maybe_bearing_pitch_to_obj 1ec0:5854 -> 7b6b from the fixed camera */
         g->zoom_bias = 2;
-        bearing_to(c->x, c->y, c->z, S->x, S->y, S->z, &yaw, &pitch);
+        int32_t to[3] = {S->x, S->y, S->z}, from[3] = {c->x, c->y, c->z};
+        int16_t h, p;
+        geom_heading_pitch(to, from, &h, &p);
+        yaw = h, pitch = p;
         break;
+    }
     case VIEW_OVERHEAD:
         c->x = S->x; c->z = S->z;
         c->y = S->y + 0x6400 > (g->overhead_alt << 8) ? S->y + 0x6400 : (g->overhead_alt << 8);
         yaw = S->yaw; pitch = 0x870;
         break;
-    case VIEW_ORBIT: {
+    case VIEW_ORBIT: /* 1068:0f51 */
         g->orbit_yaw += 0x28;
         if (g->orbit_yaw >= 0xb40) g->orbit_yaw = 0;
         g->zoom_bias = 1;
-        int32_t x = 0, z = -150;
-        rot2d(g->orbit_yaw, &x, &z);
-        c->x = S->x + (x << 8); c->y = S->y; c->z = S->z + (z << 8);
+        cam_offset(S, g->orbit_yaw, 0, -150, c);
         yaw = g->orbit_yaw;
         break;
-    }
-    case VIEW_SIDE: case VIEW_SIDE2: case VIEW_FRONT: {
-        int a = fx_angle_norm(S->yaw + (g->view_mode == VIEW_SIDE2 ? 0x5a0 : g->view_mode == VIEW_FRONT ? 0x2d0 : 0));
+    case VIEW_SIDE: case VIEW_SIDE2: case VIEW_FRONT: { /* 1068:0d1a..0dbe */
+        int a = geom_angle_norm(S->yaw + (g->view_mode == VIEW_SIDE2 ? 0x5a0 : g->view_mode == VIEW_FRONT ? 0x2d0 : 0));
         g->zoom_bias = 1;
-        int32_t x = 150, z = 0;
-        rot2d(a, &x, &z);
-        c->x = S->x + (x << 8); c->y = S->y - 0x500; c->z = S->z + (z << 8);
-        yaw = fx_angle_norm(a + 0x2d0);
+        cam_offset(S, a, 150, 0, c);
+        c->y = S->y - 0x500;
+        yaw = geom_angle_norm(a + 0x2d0);
         break;
     }
-    case VIEW_REVERSE:
-        c->x = S->x; c->y = S->y + (10 << 8); c->z = S->z - (3 << 8);
-        yaw = fx_angle_norm(S->yaw + 0x5a0); pitch = fx_angle_norm(-S->pitch); roll = fx_angle_norm(-S->roll);
+    case VIEW_REVERSE: { /* 1068:0e07: camera = subject + M(subject) * (0, 10, -3) units */
+        int16_t m[9];
+        rmat_from_angles(m, S->yaw, S->pitch, S->roll);
+        int32_t v[3] = {0, 10 << 16, (int32_t)0xfffd0000};
+        geom_mat_mul_long(m, v);
+        c->x = S->x + (v[0] >> 8); c->y = S->y + (v[1] >> 8); c->z = S->z + (v[2] >> 8);
+        yaw = geom_angle_norm(S->yaw + 0x5a0); pitch = (int16_t)-S->pitch; roll = (int16_t)-S->roll;
         break;
+    }
     default: /* 6/7/8: from/to/in the target DS:011a (game_main 1068:0fd6..11b1) */
         if (weapons_camera(g, c, &yaw, &pitch, &roll, &g->zoom_bias)) break;
         c->x = S->x; c->y = S->y; c->z = S->z;
@@ -682,9 +726,15 @@ static void make_camera(game_t *g)
         break;
     }
     /* maybe_rotate_vector_angles 1ec0:b174: look offsets */
-    c->yaw = fx_angle_norm(yaw + g->look_yaw);
-    c->pitch = fx_angle_norm(pitch + g->look_pitch);
-    c->roll = roll;
+    if (!g->look_yaw && !g->look_pitch) { /* passed through unchanged, not normalised */
+        c->yaw = (int16_t)yaw;
+        c->pitch = (int16_t)pitch;
+        c->roll = (int16_t)roll;
+    } else {
+        c->yaw = fx_angle_norm(yaw + g->look_yaw);
+        c->pitch = fx_angle_norm(pitch + g->look_pitch);
+        c->roll = roll;
+    }
     c->zoom = g->zoom + g->zoom_bias;
     c->vx = g->viewport[0];
     c->vy = g->viewport[1];
@@ -1141,11 +1191,7 @@ static void draw_frame(game_t *g)
     robj *hidden = g->view_mode == VIEW_COCKPIT ? g->subject : weapons_view_hidden(g);
     uint16_t saved = hidden ? hidden->flags : 0;
     if (hidden) hidden->flags &= ~OBJ_ACTIVE;
-    if (g->stars) {
-        g->stars->x = g->cam.x;
-        g->stars->y = g->cam.y;
-        g->stars->z = g->cam.z;
-    }
+    render_follow_camera(g->stars, g->spheres, &g->cam);
     rstats st;
     weapons_render_begin(g, g->view_mode == VIEW_COCKPIT); /* DS:0114 (1068:121b) */
     g_render_drawn = ai_wake_robj; /* the drawn objects' brains think every frame (454a) */

@@ -665,6 +665,7 @@ static void draw_sphere(int fi)
     project(&t);
     int R = t.sx - g_r.cx;
     if (R > 1000) return;
+    if (getenv("RDEBUG")) fprintf(stderr, "  sphere %d %d r %d cw %04x v %d %d %d\n", v->sx, v->sy, R, cw_of(fi), g_v[i].x, g_v[i].y, g_v[i].z);
     rs_fill_circle(&g_r.rs, v->sx, v->sy, R, cw_of(fi));
     g_r.faces++;
 }

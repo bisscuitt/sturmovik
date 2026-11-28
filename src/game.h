@@ -41,7 +41,8 @@ typedef struct {
     fm_t fm;                 /* the live su25.fmd block (far ptr DS:e5fb) + player object */
     robj *player;            /* DS:011c player object (renderer copy, synced from fm every frame) */
     robj *shadow;            /* DS:0120 */
-    robj *stars;             /* STARS object (evening/night), follows the camera */
+    robj *stars;             /* STARS object (active at evening/night), follows the camera */
+    robj *spheres;           /* SPHERES (ground dots, MEDIUM detail and up), follows the camera */
     robj *subject;           /* DS:bab5 camera subject (player, or the ejection seat) */
     robj *seat, *canopy;     /* DS:ba71 / ba75 ejection seat (later the parachute) and canopy */
     uint8_t player_dead;     /* DS:d974: 0 flying, 1 crashing (wreck falls), 2 dead */

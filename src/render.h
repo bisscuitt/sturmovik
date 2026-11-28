@@ -13,8 +13,12 @@
 #define OBJ_ACTIVE 0x0001
 #define OBJ_STATIC 0x0002
 #define OBJ_SKYHIDE 0x0004
-#define OBJ_QUEUED 0x0008
+#define OBJ_QUEUED 0x0008   /* in this frame's draw list or the view cache */
+#define OBJ_SKIPONCE 0x0040 /* failed the distance/band test: skipped at its next test */
+#define OBJ_PARTIAL 0x0080  /* crossed a frustum plane: next test skips the frustum, clips all */
 #define OBJ_GEAR 0x4000   /* port-only: player Su-25 with gear down (FM +0x1a6), see su25 hook */
+
+#define OBJ_GROUP 0x0020
 
 typedef struct robj {
     uint16_t desc;            /* +0 descriptor (DS offset) */
@@ -22,7 +26,28 @@ typedef struct robj {
     struct robj *next;        /* +4 list link */
     int32_t x, y, z;          /* +6/+a/+e raw */
     int16_t yaw, pitch, roll; /* +12/14/16 */
+    /* group objects (flag 0x20, 0x24 bytes): children +18, parent +22 and the visibility cached
+     * per frame by cull_object_list / group_visibility 1ec0:445e (+1a clip or 0xff, +1c frame) */
+    struct robj *child, *parent;
+    uint8_t gvis;
+    uint32_t gframe;          /* frame + 1, 0 = none */
 } robj;
+
+/* The render context (DS:cd2e, alloc_render_context 1068:154e): the frame counter, the
+ * time-slicing stride (each frame tests every stride-th object of the camera cell and global
+ * list and every stride-th neighbour cell) and the cache of last frame's draw list (re-tested
+ * every frame without the band test). Tracked objects (DS:b27c) are tested for 8 frames. */
+#define RVIEW_CAP 50
+typedef struct {
+    uint32_t frame;           /* +2 */
+    int stride;               /* +6 */
+    int stride_saved;         /* DS:0102 */
+    int cap;                  /* +8 */
+    int n;                    /* +a */
+    struct robj *ent[RVIEW_CAP], *parent[RVIEW_CAP]; /* +c: 6-byte entries {obj, image, parent} */
+    struct robj *tracked[5];  /* DS:b27c */
+    uint8_t ttl[5];           /* DS:b286 */
+} rview;
 
 /* World (DS:00e2) with its 5x5 grid of 2^24-raw cells (world_build_grid 1ec0:b80a). */
 #define RW_GRID_MAX 8
@@ -34,13 +59,28 @@ typedef struct {
     robj *global;             /* world +0xc: dynamic objects */
     robj *pool;               /* storage */
     int npool, cappool;
+    rview view;               /* the game's one render context */
 } rworld;
 
 /* Build from a list of objects (in insertion order). Objects are copied. */
 void rworld_init(rworld *w, int32_t size_x, int32_t size_z);
 robj *rworld_add(rworld *w, uint16_t desc, int32_t x, int32_t y, int32_t z, int yaw, bool global);
 void rworld_build(rworld *w);
+/* group_begin 1ec0:4e6c / group_end 4efa (populated groups: mission.c group index): the group
+ * object joins the grid like any object, its children are tested only when it is visible.
+ * Add children with rworld_add_child; rworld_group_end computes the descriptor (DS:ef60..). */
+#define RW_MAX_GROUPS 43 /* group_begin fails when the near heap is full: later groups' members
+                          * are plain objects */
+robj *rworld_group_begin(rworld *w);
+robj *rworld_add_child(rworld *w, robj *group, uint16_t desc, int32_t x, int32_t y, int32_t z, int yaw);
+void rworld_group_end(rworld *w, robj *group);
 void rworld_free(rworld *w);
+/* the game's context: stride 8 (rworld_init gives stride 1, a still frame tests everything) */
+void rworld_set_stride(rworld *w, int stride);
+/* set_view_mode 1068:1593: view_flush_cache 1ec0:5675 and one frame at stride 1 */
+void render_view_switch(rworld *w);
+/* tracked_object_add 1ec0:3c1e: test o every frame for the next 8 frames (new objects) */
+void render_track(rworld *w, robj *o);
 
 typedef struct {
     int32_t x, y, z;          /* raw */
@@ -61,6 +101,15 @@ void render_set_detail(int detail);
 /* descriptor cull distance (+0xe) and near-LOD distance (+0x10) after detail scaling */
 uint16_t render_cull_dist(uint16_t desc);
 uint16_t render_lod_dist(uint16_t desc);
+
+/* mission_init 1068:aad5 adds STARS (0x9e56, flags 0x201) and SPHERES (0x9a7c) to the global
+ * list before the mission's objects; 38bf:04d0 sets the SPHERES cull distance to 9 (2500 units)
+ * and its grid to 1024 units. apply_time_of_day 1068:ac81 shows STARS at evening/night with HIGH
+ * detail (38bf:047e) and SPHERES from MEDIUM up (1068:ad2a -> 38bf:057e). */
+void render_add_sky_objects(rworld *w, int tod, int detail, robj **stars, robj **spheres);
+/* game_main 1068:1259..1296 before each render: SPHERES snaps to the camera on its 1024-unit
+ * grid (38bf:0516), STARS takes the camera position (38bf:049d) */
+void render_follow_camera(robj *stars, robj *spheres, const rcamera *c);
 
 /* called for every object queued for drawing (the original wakes its AI brain there:
  * 1ec0:42ff / 6dfc -> ai_wake_object 1068:454a); NULL = none */

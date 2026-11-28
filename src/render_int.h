@@ -14,6 +14,7 @@ typedef struct drec {
     uint8_t n;                /* +5 precision shift */
     int16_t vx, vy, vz;       /* +6/+8/+a view position (model units << n) */
     int32_t dist;             /* +c Manhattan distance, raw */
+    robj *parent;             /* +12 */
     robj *obj;                /* +14 */
     const model *mdl;
 } drec;

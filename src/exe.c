@@ -86,6 +86,15 @@ int exe_load(const char *gamedir)
     g_exe.img = unpack(d, n, &g_exe.len);
     free(d);
     if (!g_exe.img) return -1;
+    /* the whole 64 KB of DGROUP: the renderer keeps its group descriptors past the image, where
+     * the original's near heap is */
+    if (g_exe.len < EXE_DS + 0x10000u) {
+        uint8_t *b = realloc(g_exe.img, EXE_DS + 0x10000u);
+        if (!b) { exe_free(); return -1; }
+        memset(b + g_exe.len, 0, EXE_DS + 0x10000u - g_exe.len);
+        g_exe.img = b;
+        g_exe.len = EXE_DS + 0x10000u;
+    }
     /* sanity: the Q14 sine table at 3af9:0005 (entry 0 is 1, entry 720 is 16383) */
     uint32_t s = exe_lin(0x3af9, 5);
     if (exe_u16(s + 2) != 35 || exe_u16(s + 720 * 2) != 16383) {
