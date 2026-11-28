@@ -234,7 +234,7 @@ exit:  config_save 3857:056e (su25.cfg incl. pilots); remove timer/kbd; sound_sh
     |---|---|---|---|---|
     | 0 briefing | `mission_briefing` 1068:7494 | `char far *dst` (0x578-byte buffer), `int *` DS:e3c6 (the slot table), `int variant` (DS:b4a6), `int` rand16() (the year is pushed before the rand16 call and stays on the stack as the next argument), `int year` (DS:e668) | - | stores variant and copies briefing text #variant into dst. All 31 overlays read only dst and the variant. |
     | 1 kill | `mission_notify_kill` 1068:762a | `int index`: position of the destroyed object in the slot table DS:e3c6[5] (`mission_target_index` 7826); not called for objects outside the table | - | sets a state flag or counts (RECON: index 0 -> cs:000d = 1; TANKS: any slot kill counts) |
-    | 2 event | `mission_notify_event` 1068:765e (Pascal) | `int code` | - | RECON counts 0x45 (photo pass); ESCORT: code 0 = pickup done. 0x46 is sent by `mission_debrief` for a dead pilot in a 0x8b mission. Other senders: `fire_weapon`, `projectile_detonate`, `ai_behaviour`, `player_aircraft_update`. |
+    | 2 event | `mission_notify_event` 1068:765e (Pascal) | `int code` | - | 0x45 = camera photo of a locked objective (`fire_weapon` 1068:3448; RECON needs 8). AI scripts send their own codes through `ai_behaviour` 1068:5340 (a word of the attr-0x89 script; ESCORT: code 0 = pickup done). 0x46 is sent by `mission_debrief` for a dead pilot in a 0x8b mission. Other senders: `fire_weapon`, `projectile_detonate`, `ai_behaviour`, `player_aircraft_update`. |
     | 3 debrief | `mission_debrief` 1068:7529 | `char far *dst`, `int landing` (DS:e5f8), `int year` (DS:e668) | `int raw_score` (1000 success, 500 partial, 0 fail), sign-extended for `score_mission` | `jmp cs:[variant*2+tbl]`, branch on the state bytes, copy the matching debrief text, then the template tail `02 06 02 08 02 09 00` (score, promotion/medals, damage report); the texts begin with code 07 (fate/landing story) |
 
   - **The DS:e3c6 table is the mission's slot table** (attr 0x86; the Ghidra label is DAT_41db_e386, so earlier notes called it "DS:e386"). It holds the slot objects (0 for a type-2 anchor); DS:e3d0[5] holds the slot names (template code 05 nn); DS:b466/b47a/b48e[5] the positions.
@@ -263,7 +263,7 @@ exit:  config_save 3857:056e (su25.cfg incl. pilots); remove timer/kbd; sound_sh
   - Camera subject DS:bab5.
 - **Clock.** DS:e67f s32 in 1/256 s, DS:e67d seconds, DS:e67b dt (1..128). `T` doubles time (DS:e665).
 - **Weapons.**
-  - Current station DS:e201; defs DS:e1eb[]; counts DS:e203[]; count DS:e1e9; cannon 0x1176. Def+0x21 = guided. Hardpoint offsets DS:0d92+3i.
+  - Current station DS:e201; defs DS:e1eb[]; counts DS:e203[]; count DS:e1e9. Def 0x1176 (weapon 11, 12 shots) is the reconnaissance camera: `fire_weapon` sends mission event 0x45 when the locked target DS:0118 has the objective flag 0x400. Def+0x21 = guided. Hardpoint offsets DS:0d92+3i.
   - `fire_weapon` 1068:33dd (Space); next/prev station 339a/3358 (W/Q).
   - Loadout: `weapons_loadout_screen` 2f5e:3616 (13 weapons; stock DS:3172[w*7+rank], defaults DS:3302[rank]).
 - **Object pools:**
@@ -485,7 +485,7 @@ exit:  config_save 3857:056e (su25.cfg incl. pilots); remove timer/kbd; sound_sh
 
 - The flight model internals (34b6: 1005's sub-steps, fmd record semantics, the .fme format, damage tables). This is the biggest gap.
 - AI behaviour code: 1068:472a/51e0/6d20 (asm or garbled decompile). SAM/AAA/fighter logic.
-- Mission overlays: who sends event 0x45 and other codes (RECON needs 8 x 0x45 = photo passes; ESCORT code 0 = pickup), and the per-object AI scripts (attr 0x89, resolved by 8074). Whether `ai_behaviour`'s first pass at object creation draws random numbers (affects --picks scripts after the first dynamic mission object).
+- Mission overlays: the event codes the per-object AI scripts send (attr 0x89, resolved by 8074, sent by `ai_behaviour` 1068:5340). Whether `ai_behaviour`'s first pass at object creation draws random numbers (affects --picks scripts after the first dynamic mission object).
 - Sound driver internals and fns 8/0xa/0xc; the sfx id → sound mapping; the .sng format.
 - Polygon types 1..4 in `draw_bsp` (handlers 1ec0:a365..a5a7), the internals of `gfx_fill_polygon`, and the argument order of `gfx_line` 1d40 and the horizon 7cf6.
 - The exact *.msk mask blit path (probably `blit_rect` with mask bitmaps) and the MCGA present routine details.

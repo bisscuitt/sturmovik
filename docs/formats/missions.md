@@ -57,7 +57,7 @@ u8  state[]        cs:000A.. state bytes set by the handlers
   total score, promotion + medals + PERSONNEL REPORT, aircraft damage report).
 * **entry 3** `(char far *dst, int landing, int year)` picks the debriefing from the state bytes and
   returns the raw score (1000 success, 500 partial, 0 failure). Examples: RECON = 8 events 0x45
-  (photo passes) and target slot 0 untouched; TANKS = 4 slot kills (500 for 1..3); ESCORT = event 0
+  (camera photos of a locked objective) and target slot 0 untouched; TANKS = 4 slot kills (500 for 1..3); ESCORT = event 0
   (pickup) and no kill.
 * Text control bytes: `01` paragraph break, `0A` newline, `05 nn` insert place name `nn`.
 * **Calls:** there are **no `call`/`lcall`/`int` instructions** in any of the 31 overlays. The

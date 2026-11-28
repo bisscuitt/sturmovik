@@ -140,7 +140,8 @@ bool mission_make_briefing(void);
 /* ---- per-frame hooks used by the game loop ---- */
 /* object destroyed: mission_notify_kill 1068:762a (calls entry 1 if it is in a slot) */
 void mission_notify_kill(uint16_t obj_id);
-/* mission_notify_event 1068:765e (entry 2): 0x45 qualifying event, 0x46 pilot died (debrief) */
+/* mission_notify_event 1068:765e (entry 2): 0x45 camera photo of a locked objective (fire_weapon with
+ * def 0x1176), 0x46 pilot died (debrief of 0x8b missions), others from AI scripts (ai_behaviour) */
 void mission_notify_event(int code);
 
 /* ---- end of mission ---- */

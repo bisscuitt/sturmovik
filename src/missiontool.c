@@ -54,7 +54,7 @@ static bool apply_hooks(overlay *o, const char *hooks)
 }
 
 /* Debrief scores derived by hand from the disassembly of entries 1..3 (docs/formats/missions.md):
- * RECON: success iff >= 8 events 0x45 (photo passes) and target 0 (the building) not destroyed;
+ * RECON: success iff >= 8 events 0x45 (camera photos of a locked objective) and target 0 (the building) not destroyed;
  * TANKS: entry 1 counts any slot kill, 4 -> 1000, 1..3 -> 500, 0 -> 0;
  * ESCORT: entry 2 code 0 sets cs:0009 (pickup done), a kill clears cs:0008 (alive). */
 static const struct {
