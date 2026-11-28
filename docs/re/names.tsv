@@ -1081,3 +1081,21 @@ DS:e619	g_kills_a	kill counter (projectile_detonate); medal 8 needs >= 6
 DS:e61b	g_kills_b	second kill counter; medal 4 needs a+b >= 6
 DS:e7fd	g_superior_perf	medal 1 (superior performance); also needed for medal 0x10
 DS:e60a	g_player_detected	set by player_detection_update; enables the bail-out roll in evaluate_mission_end
+1068:df74	eject_rotate_vel	FUN_1068_df74: rotate a body velocity (x,y,z words) by the object's attitude (matrix_from_angles + matrix_mul_vec)
+1068:dfed	eject_place_object	FUN_1068_dfed: object at player + R*(0,20,0) with the player's angles, active, tracked
+1068:e4bc	eject_vel_approach3	FUN_1068_e4bc: e4dd on the x, y, z velocity records
+1068:e4dd	vel_rec_approach	FUN_1068_e4dd: {cur,target,rate}: cur moves toward target by rate*dt/256 (min 1)
+1068:e534	vel_rec_move	FUN_1068_e534: object pos += cur*dt/16 per axis
+1068:2c9e	angle_approach_thunk	FUN_1068_2c9e -> 2cb1
+1068:2cb1	angle_approach	FUN_1068_2cb1(step, target, cur): turn cur toward target the short way by at most step
+DS:0e86	g_waypoint_reached	waypoint_reached_check: player within 0x7d000 raw (XZ) of the current waypoint
+DS:e449	g_waypoint_check_time	clock_sec of the last waypoint check (every 3 s)
+DS:ba6e	g_eject_active	ejection seat/canopy in flight (eject_objects_hide clears)
+DS:ba70	g_eject_chute_ok	chute opens (eject arg: fate != 5)
+DS:ba71	g_eject_seat_obj	seat object (desc 0xaa2e, chute stages 0xac6c/0xacb6/0xad00); camera subject after shift-C
+DS:ba75	g_eject_canopy_obj	canopy object (desc 0x527c)
+DS:ba77	g_eject_seat_vel	3 x {cur, target, rate} seat velocity records
+DS:ba9b	g_eject_canopy_vel	3 x {cur, target, rate} canopy velocity records
+DS:baaf	g_eject_phase	0 seat, 1 falling (chute allowed), 2/3 chute opening, 4 chute open
+DS:bab0	g_eject_timer	clock_sec of the next eject phase step
+DS:015a	g_orbit_yaw	view 5 (circling) camera yaw, += 0x28 per frame
