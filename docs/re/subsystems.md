@@ -295,6 +295,21 @@ exit:  config_save 3857:056e (su25.cfg incl. pilots); remove timer/kbd; sound_sh
 - **Damage bytes** (mapping partly guessed): e7f4 oil leak, e7f5/e7f6 each halve stick authority, e7f7 stick jitter, e7f9 jammers, e7e5≥2 HUD off. Applied by `damage_effects_tick` 1068:dcbf; hits are handled by `player_take_hit` d901.
 - **HUD and cockpit.**
   - `hud_init` b0c0; `draw_hud` b1ae ("SPD:", "G:%d.%d", "<< OBJECTIVE >>"); HUD colour DS:e6d9 (H key).
+  - **HUD (ported pixel-exact: `src/hud.c`, `tests/hud/regress.sh`).**
+    - **Gating and layout.** `draw_hud` runs after `render_view` (clip = 3D viewport; tapes centre on the projection centre DS:d97b, 65 with the panel, 99 without) and before the panel. It copies 12 layout words to DS:b82e: DS:2524 with the panel (DS:d960), else DS:250c (also cockpit view with Backspace). It draws the windscreen bullet holes in the cockpit view (`gunsight_draw` b97f: bullet.pic 2x 48x38 sprites masked by bulletm.msk, 2 hits max, positions from `random` in b8de). Nothing else is drawn if DS:e7e5 > 1 (HUD damaged) or after ejecting. The message line and the stick cursor, and then the rest, need the cockpit view (DS:d95b) or cfg byte 9 (DS:010f, "HUD in outside views", default 1; jrlt91.cfg has 0).
+    - **Elements** (all in the HUD colour; text is the cached cyr4x6 font, unclipped):
+      - look marker DS:e6e1/e6e3 ("-v-" plus a boresight cross 10·2^(zoom−7)+4 px lower). `update_look_marker` 1ec0:b2f0 recomputes it only when DS:e6e5 is set: at start, after the menu and on a view change, but not on Backspace.
+      - "G:%d.%d" from FM +0x23e: hi = (G+256)>>8, lo = |((G+256)·100)>>8| mod 100, so 1.05 G prints "1.5".
+      - number tapes `hud_draw_number_tape` bbab, step 10 below 200 and 50 above, labels every 2 steps, 5 px per step, line from cy−22 to cy+27 or the zero tick. Left: altitude in metres = (min(obj +0xb, 30000) + desc +0x35 (−16 for the Su-25)), floored at 0, ×3048/10000 (FUN_1068_d854). Right: speed brain +0x1b ×3600/3281 (km/h), labels right-aligned in 4 characters.
+      - climb scale `hud_draw_vsi` b68c: "<" at DS:010b·0.3048/4, ±25 px, x 12..16. Throttle `hud_draw_throttle` b73b: ">" at FM +0x1a9 / 2, x 300..308.
+      - compass `draw_compass_tape` ba58 (y 7, x 121..201, 2 px per degree, the 10° labels "%02d" with the cardinal letters "nesw", which are C/B/Ю/З in the Cyrillic font).
+      - waypoint cue "<|" / " |>" / "<|>" at 156,1: `bearing_between` 7afc to DS:e3d7[DS:e447] minus heading, ±3°.
+      - target class name (class +4) centred at layout y−5, and "<< OBJECTIVE >>" (flag 0x400) at y−17.
+      - weapon "%s:%d" (name from DS:1efc keyed by the def DS:e1e5, 0 = "* DAMAGED *"; count DS:e203[station]).
+      - "X%d" = 2^(zoom−6); "T" (DS:e665); "STALL" (FM status 7); the keyboard/mouse stick cursor `hud_draw_stick_cursor` ba09 (3x3 box at stick·6/5/3, stick/3).
+    - **Messages.** `hud_message_set` b7ff copies the text to DS:b84c, x = 160 − 2·len, expiry = clock + secs·256. `hud_message_4s` b849 is 4 s (out of fuel, damage, AI); `hud_message_n` b85d is 1 s and is re-sent every frame by the FM above the ceiling. Drawn at y 21 until the expiry.
+    - **Colour.** DS:253c[time of day] = 4 by day, else 0x0e. 'h'/'H' cycle DS:e6d9 over 0..15, and DS:e6dd = idx | 0xff00. The target designator 2d2f → 30a7 also uses it: a 3/9 octagon `draw_target_bracket` 2f7f, plus a second one sized by the hit probability (DS:e6df) when a guided weapon locks.
+    - **Verification.** All HUD pixels match in every capture: p9, p10 (with the HOUSE octagon at 7,66), end/g05 and f05, the render/cap2 outside views, and build/shots/hud (zoom, colours, no panel, T, weapon names, stick, flight, stall, negative G).
   - `cockpit_load` c6aa loads cmp_frg.msk, rwr_frg.msk, hz_frg.msk, frg_m*.msk and cp_frg*.pic, and sets up the gauge windows. The mask layout table is at DS:2d7a (1068:d63a); see `docs/formats/msk.md`. The frg-{cga,ega,tndy,mcga}.bin names are in the string table but the files are unused.
   - `draw_cockpit` c7b3; Backspace toggles the panel (DS:b276).
 - **In-flight keys.**
