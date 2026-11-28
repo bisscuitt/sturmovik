@@ -78,11 +78,31 @@ class Game:
         m.hook(0x1068, 0xae28, self._clock_tick)
         m.hook(0x1068, 0xae00, self._clock_reset)
         m.hook(0x1068, 0x0006, self._game_main)
-        m.hook(0x1ec0, 0x0466, self._present)
         self.trace = set()
         m.hook(0x1ec0, 0xc6fa, self._draw_object)
         m.hook(0x1ec0, 0x7cf6, self._horizon)
         m.hook(0x1ec0, 0xa594, self._sphere)
+        m.hook(0x1ec0, 0x14d7, self._poly)
+        if os.environ.get('PDUMP'): m.hook(0x1ec0, 0x8362, self._proj)
+
+    def _proj(self, m):
+        if self.frame not in self.trace or not self.in_flight: return False
+        r = m.reg(UC_X86_REG_AX)
+        print('  proj %04x %d %d %d' % (r, self.s32(m.ds32(r)), self.s32(m.ds32(r + 4)), self.s32(m.ds32(r + 8))), file=sys.stderr)
+        return False
+
+    def _poly(self, m):
+        if self.frame not in self.trace or not self.in_flight: return False
+        ss, sp = m.reg(UC_X86_REG_SS), m.reg(UC_X86_REG_SP)
+        a, b, cw = m.r16(ss, sp + 4), m.r16(ss, sp + 6), m.r16(ss, sp + 8)
+        n, pts = (a, b) if a < 64 else (b, a)
+        if os.environ.get('VDUMP') and self._vd != self._cur_rec:
+            self._vd = self._cur_rec
+            vp, nv = m.ds16(0x6c0), m.ds8(m.ds16(self._cur_rec)+1)
+            print('  verts ' + ' '.join('%d,%d,%d' % (self.s32(m.ds32(vp+16*i)), self.s32(m.ds32(vp+16*i+4)), self.s32(m.ds32(vp+16*i+8))) for i in range(nv)), file=sys.stderr)
+        print('  poly %04x %s' % (cw, ' '.join('%d,%d' % (self.s16(m.ds16(pts + 4 * i)), self.s16(m.ds16(pts + 4 * i + 2)))
+                                             for i in range(n))), file=sys.stderr)
+        return False
 
     def _sphere(self, m):
         if self.frame not in self.trace: return False
@@ -113,10 +133,14 @@ class Game:
         n = m.rb(DGROUP, p, 9).split(b'\0')[0].decode('latin-1').lower()
         return n if re.fullmatch(r'[a-z0-9_]+', n) else '?'
 
+    _vd = None
+    _cur_rec = None
+
     def _draw_object(self, m):
         if self.frame not in self.trace: return False
         ss, sp = m.reg(UC_X86_REG_SS), m.reg(UC_X86_REG_SP)
         rec, oo, os_ = m.r16(ss, sp + 2), m.r16(ss, sp + 4), m.r16(ss, sp + 6)
+        self._cur_rec = rec
         d = m.r16(os_, oo)
         cam = [self.s32(m.ds32(0xde46 + 4 * i)) for i in range(3)]
         pos = [self.s32(m.r32(os_, oo + 6 + 4 * i)) for i in range(3)]
@@ -219,37 +243,22 @@ class Game:
 
     def _clock_tick(self, m):
         if not self.in_flight: return False
+        # A000 now holds the frame presented last (gfx_present copies the back buffer)
+        for k, a in self.flight.get(self.frame, []):
+            if k == 'shot': m.save_ppm(a)
+        if self.on_frame and self.frame >= 0: self.on_frame(self)
         self.frame += 1
         for kind, arg in self.flight.get(self.frame, []):
             if kind == 'key': self.frame_keys.append(arg)
+            elif kind == 'stick':
+                m.w16(DGROUP, 0xd95c, arg[0])
+                m.w16(DGROUP, 0xd95e, arg[1])
             elif kind == 'end': self.done = True
         m.w16(DGROUP, 0xe605, (m.ds16(0xe605) + self.ticks) & 0xffff)
         if self.done: return True
         return False
 
     def _present(self, m):
-        if self.in_flight:
-            self.pending_shots = [a for k, a in self.flight.get(self.frame, []) if k == 'shot']
-            if self.pending_shots or self.on_frame:
-                # run gfx_present to its return, then save
-                cs, ip = self.caller()
-                self._after_present = (cs, ip)
-                m.hook(cs, ip, self._post_present) if (cs, ip) not in self._post_hooks else None
-                self._post_hooks.add((cs, ip))
-        return False
-
-    _post_hooks = set()
-    _after_present = None
-    pending_shots = []
-
-    def _post_present(self, m):
-        cs, ip = m.reg(UC_X86_REG_CS), m.reg(UC_X86_REG_IP)
-        if (cs, ip) != self._after_present: return False
-        self._after_present = None
-        for p in self.pending_shots:
-            m.save_ppm(p)
-        if self.on_frame: self.on_frame(self)
-        self.pending_shots = []
         return False
 
     seed_val = 0

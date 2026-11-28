@@ -1,5 +1,5 @@
-/* draw_object 1ec0:c6fa: vertex transform, draw tree, visibility tests, primitives.
- * The image cache (987c/97f7) is not reproduced: on a still frame it draws the same picture. */
+/* draw_object 1ec0:c6fa: vertex transform, draw tree, visibility tests, primitives, and the
+ * image cache of far objects (987c replay / 97f7 record). */
 #include "render_int.h"
 
 #include <stdio.h>
@@ -15,10 +15,13 @@ typedef struct {
 } vrec;
 
 #define NOT_PROJ 0x7ffe
+#define IMG_MAX_AGE 0x19 /* render context +0x54 */
+#define IMG_ANGLE 0x10   /* +0x56 (+0x58 = 1: images on) */
 static vrec g_v[MODEL_MAX_VERTS + 4];
 static uint8_t g_side[MODEL_MAX_FACES];
 static const msub *g_m;
 static drec *g_rec;
+static rimage *g_rec_img; /* DS:e053/e054: recording the dispatched faces */
 
 /* shift tables DS:07e4: T[axis][j][comp], j = 0..15 (flat, so overflowing j reads the next axis
  * like the original's memory layout; beyond the tables reads 0) */
@@ -411,6 +414,18 @@ static void tshift(int n, int sh, int dir, bool left)
 
 static void fill(int fi, const int *pts, int n)
 {
+    if (getenv("RDEBUG")) {
+        static const drec *vd;
+        if (getenv("VDUMP") && vd != g_rec) {
+            vd = g_rec;
+            fprintf(stderr, "  verts");
+            for (int k = 0; k < g_m->nv; k++) fprintf(stderr, " %d,%d,%d", g_v[k].x, g_v[k].y, g_v[k].z);
+            fprintf(stderr, "\n");
+        }
+        fprintf(stderr, "  poly %04x", cw_of(fi));
+        for (int k = 0; k < n; k++) fprintf(stderr, " %d,%d", pts[2 * k], pts[2 * k + 1]);
+        fprintf(stderr, "\n");
+    }
     rs_fill_polygon(&g_r.rs, pts, n, cw_of(fi));
     g_r.faces++;
 }
@@ -696,6 +711,7 @@ const drec *render_cur_rec(void) { return g_rec; }
 
 static void dispatch(int fi)
 {
+    if (g_rec_img && g_rec_img->nf < MODEL_MAX_FACES) g_rec_img->face[g_rec_img->nf++] = (int16_t)fi;
     switch (exe_u8(g_m->face_at[fi]) & 7) {
     case 0: draw_polygon(fi); break;
     case 1: draw_line(fi); break;
@@ -704,6 +720,47 @@ static void dispatch(int fi)
     case 4: draw_callback(fi); break;
     default: break;
     }
+}
+
+/* the object centre DS:0d14 = (0:vx, 0:vy, 0:vz) projected */
+static void centre(int16_t *sx, int16_t *sy)
+{
+    vrec t = {(int32_t)((uint32_t)(uint16_t)g_rec->vx << 16), (int32_t)((uint32_t)(uint16_t)g_rec->vy << 16),
+              (int32_t)((uint32_t)(uint16_t)g_rec->vz << 16), NOT_PROJ, 0};
+    project(&t);
+    *sx = t.sx;
+    *sy = t.sy;
+}
+
+/* 97f7: camera, object and vertex screen offsets of the frame just drawn */
+static void image_record(rimage *img, const robj *o)
+{
+    img->yaw = (int16_t)g_r.yaw, img->pitch = (int16_t)g_r.pitch, img->roll = (int16_t)g_r.roll;
+    img->zoom = (int16_t)g_r.zoom;
+    img->desc = o->desc;
+    img->model = g_m;
+    img->frame = g_r.frame;
+    img->n = g_rec->n;
+    int16_t cx, cy;
+    centre(&cx, &cy);
+    img->nv = g_m->nv;
+    for (int i = 0; i < g_m->nv; i++) {
+        img->off[i][0] = (int16_t)(g_v[i].sx - cx);
+        img->off[i][1] = (int16_t)(g_v[i].sy - cy);
+    }
+}
+
+/* 987c: move the recorded vertices with the projected centre and draw the recorded faces */
+static void image_replay(const rimage *img)
+{
+    g_rec->n = (uint8_t)img->n; /* DS:e02a */
+    int16_t cx, cy;
+    centre(&cx, &cy);
+    for (int i = 0; i < g_m->nv; i++) {
+        g_v[i].sx = (int16_t)(img->off[i][0] + cx);
+        g_v[i].sy = (int16_t)(img->off[i][1] + cy);
+    }
+    for (int k = 0; k < img->nf; k++) dispatch(img->face[k]);
 }
 
 /* draw_bsp 98f7 */
@@ -739,13 +796,44 @@ void rdraw_object(drec *r)
     uint32_t d = exe_dsa(o->desc);
     int32_t d8 = (int32_t)exe_u32(d + 8);
     g_r.long_proj = (int16_t)(d8 >> 16) >= 8 && (uint32_t)d8 >= (uint32_t)r->dist && !(o->flags & 0x200);
+    rimage *img = r->img;
+    r->img = NULL;
+    if (img && !r->clip) { /* c7d0: replay while nothing changed */
+        int32_t age = (int32_t)(g_r.frame - img->frame);
+        int32_t c8 = (int32_t)exe_u32(d + 8);
+        int16_t rh = (int16_t)(r->dist >> 16), ch = (int16_t)(c8 >> 16);
+        bool far_ = rh > ch || (rh == ch && (uint16_t)r->dist < (uint16_t)c8);
+        if (age >= 0 && age <= IMG_MAX_AGE && abs((int16_t)(g_r.yaw - img->yaw)) < IMG_ANGLE &&
+            abs((int16_t)(g_r.pitch - img->pitch)) < IMG_ANGLE && abs((int16_t)(g_r.roll - img->roll)) < IMG_ANGLE &&
+            far_ && img->desc == o->desc && img->model == g_m && img->zoom == g_r.zoom) {
+            image_replay(img);
+            r->img = img;
+            return;
+        }
+    }
+    /* c881: (re)record if cacheable (0x10), unclipped and far beyond the cache distance */
+    if ((o->flags & 0x10) && !r->clip && (int16_t)(exe_u16(d + 0xa) * 4 + 0x13) < (int16_t)(r->dist >> 16)) {
+        if (img && (img->model != g_m || img->desc != o->desc)) {
+            free(img);
+            img = NULL;
+        }
+        if (!img) img = calloc(1, sizeof *img);
+    } else {
+        free(img);
+        img = NULL;
+    }
     memset(g_side, 0, sizeof g_side);
     build_tables(o);
     transform(g_m, r);
+    r->img = img;
+    if (img) img->nf = 0;
+    g_rec_img = img;
     if (g_m->flags & 1) { /* custom draw: SPHERES (c9fc) draws every sphere, no tests */
         for (int i = 0; i < g_m->nf; i++)
-            if ((exe_u8(g_m->face_at[i]) & 7) == 3) draw_sphere(i);
-        return;
+            if ((exe_u8(g_m->face_at[i]) & 7) == 3) dispatch(i);
+    } else {
+        draw_bsp(g_m->root, 0);
     }
-    draw_bsp(g_m->root, 0);
+    g_rec_img = NULL;
+    if (img) image_record(img, o);
 }

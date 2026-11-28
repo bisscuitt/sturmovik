@@ -343,7 +343,11 @@ void rworld_set_stride(rworld *w, int stride) { w->view.stride = stride; }
 void render_view_switch(rworld *w)
 {
     rview *v = &w->view;
-    for (int i = 0; i < v->n; i++) v->ent[i]->flags &= ~OBJ_QUEUED; /* view_cache_clear_flags */
+    for (int i = 0; i < v->n; i++) {
+        v->ent[i]->flags &= ~OBJ_QUEUED; /* view_cache_clear_flags */
+        free(v->img[i]);
+        v->img[i] = NULL;
+    }
     v->n = 0;
     if (!v->stride_saved) { /* 1068:16e2: DS:0102 = stride, stride = 1 until after the next frame */
         v->stride_saved = v->stride;
@@ -516,6 +520,7 @@ void rworld_build(rworld *w)
 
 void rworld_free(rworld *w)
 {
+    for (int i = 0; i < w->view.n; i++) free(w->view.img[i]);
     for (int i = 0; i < RW_GRID_MAX * RW_GRID_MAX; i++) free(w->nbr[i]);
     free(w->pool);
     memset(w, 0, sizeof *w);
@@ -828,6 +833,7 @@ void render_view(framebuffer *fb, rworld *w, const rcamera *cam, rstats *st)
 
     rview *v = &w->view;
     g_view = v;
+    g_r.frame = v->frame;
     if (getenv("RDUMPW") && !v->frame) { /* debug: the world's lists (tests/render) */
         fprintf(stderr, "world gw %d gh %d\nglobal\n", w->gw, w->gh);
         for (robj *o = w->global; o; o = o->next)
@@ -885,12 +891,16 @@ nbr_done:
         if (!g_overflow) {
             drec *r = rec_new(o, v->parent[i]);
             if (cull_object(o, r)) {
+                r->img = v->img[i];
+                v->img[i] = NULL;
                 rec_push(r);
                 if (g_batch_ptr + 2 >= g_rec_alloc - 0x16) g_overflow = 1;
                 continue;
             }
         }
         o->flags &= ~OBJ_QUEUED;
+        free(v->img[i]);
+        v->img[i] = NULL;
     }
     g_cache_pass = false;
     batch_flush(v->frame & 1);
@@ -940,8 +950,10 @@ nbr_done:
         if (i < v->cap) {
             v->ent[i] = r->obj;
             v->parent[i] = r->parent;
+            v->img[i] = r->img;
         } else {
             r->obj->flags &= ~OBJ_QUEUED;
+            free(r->img);
         }
     }
     v->n = i < v->cap ? i : v->cap;

@@ -45,6 +45,7 @@ typedef struct {
     int cap;                  /* +8 */
     int n;                    /* +a */
     struct robj *ent[RVIEW_CAP], *parent[RVIEW_CAP]; /* +c: 6-byte entries {obj, image, parent} */
+    struct rimage *img[RVIEW_CAP];
     struct robj *tracked[5];  /* DS:b27c */
     uint8_t ttl[5];           /* DS:b286 */
 } rview;
