@@ -22,7 +22,7 @@ int g_mission_raw_override = -1;
 #define DESC_RUNWAY 0x941c    /* type 0x0f airfield: world_add_object_auto(RUNWAY) */
 #define DESC_SU25 0x9ea0
 #define DESC_SU25SH 0xa4a2
-#define PLAYER_CLASS 0x1cc6   /* copied to DS:e44b by mission_load_world */
+#define PLAYER_CLASS 0x1d06   /* "SU-25 STORMOVIK" (Ghidra label 1cc6), copied to DS:e44b by mission_load_world */
 
 static uint8_t ds8(uint16_t a) { return exe_u8(exe_dsa(a)); }
 static uint16_t ds16(uint16_t a) { return exe_u16(exe_dsa(a)); }
@@ -599,7 +599,7 @@ static bool load_world_and_mission(const char *file, int year, int tier)
     m->year = year % 3;
     m->tier = tier;
     m->flag_e35f = true;
-    /* mission_load_world 1068:7e8e: the player (class DS:1cc6, global list) and its shadow */
+    /* mission_load_world 1068:7e8e: the player (class DS:1d06, global list) and its shadow */
     int32_t zero[3] = {0, 0, 0};
     create_class_object(0x3d, PLAYER_CLASS, zero, 0, true, false);
     m->obj[0].desc = DESC_SU25;

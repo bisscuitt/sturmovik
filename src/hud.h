@@ -42,6 +42,10 @@ void hud_set_damage(uint8_t level);
 /* FUN_1068_b8de: a hit on the windscreen adds a bullet hole (and maybe a second one), at most 2
  * calls count; drawn by gunsight_draw b97f in the cockpit view. Uses the RNG like the original. */
 void hud_windscreen_hit(void);
+/* the look marker position DS:e6e1 / e6e3 (target_pick_alt 1068:3215 picks the target nearest to it) */
+void hud_look_pos(int *x, int *y);
+/* DS:e6d9 / e6dd = idx / idx | 0xff00 (player_take_hit: the first HUD hit turns it colour 6) */
+void hud_set_color(int idx);
 /* Drawing part of draw_target_designator 1068:30a7, called by the targeting render callback
  * target_designate_cb 1068:2d2f for the locked target (DS:0118) once it is found among the drawn
  * objects: x, y = its screen position (maybe_project_to_screen 37b5), hit = the raw

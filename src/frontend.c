@@ -650,6 +650,9 @@ bool debrief_screen(void)
     static char buf[TEXT_BUF_SIZE + 16];
     memset(buf, 0, sizeof buf);
     mission_debrief_plan plan = mission_debrief_begin(buf);
+    if (getenv("SU_DEBRIEF_TRACE"))
+        fprintf(stderr, "debrief: success %d dead %d picture %s mission score %d\n", plan.success, plan.dead,
+                plan.pic1 ? plan.pic1 : "-", (int)g_career.mission_score);
     if (!plan.report) { /* dead, no 0x8b: show_funeral_screen 2f5e:10d4 clears the pilot */
         show_fullscreen_pic(plan.pic1);
         pilot_clear_current();

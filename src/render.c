@@ -616,8 +616,10 @@ void render_view(framebuffer *fb, rworld *w, const rcamera *cam, rstats *st)
                     (r->obj->x - cam->x) >> 8, (r->obj->y - cam->y) >> 8, (r->obj->z - cam->z) >> 8, r->obj->yaw,
                     r->model == &r->mdl->sub[1], r->vx, r->vy, r->vz, r->n, r->clip);
         predraw_hook(r);
+        if (g_render_hooks.predraw) g_render_hooks.predraw(r->obj);
         rdraw_object(r);
     }
+    if (g_render_hooks.post) g_render_hooks.post(g_head); /* 1ec0:437b: DS:0114 -> 1068:2d2f */
     if (st) {
         st->objects_drawn = n;
         st->faces_drawn = g_r.faces;

@@ -37,6 +37,11 @@ typedef struct {
 
 extern rstate g_r;
 
+/* during render_hooks callbacks: the record of the object being drawn (DS:e030), and the
+ * projection of a 16.16 view-space point with its settings (world_to_screen 1ec0:591f) */
+const drec *render_cur_rec(void);
+void render_project(int32_t x, int32_t y, int32_t z, int *sx, int *sy);
+
 /* draw_object 1ec0:c6fa */
 void rdraw_object(drec *r);
 

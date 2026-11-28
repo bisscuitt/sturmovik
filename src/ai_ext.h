@@ -1,10 +1,9 @@
 /* What the AI needs from the weapons / effects stage (docs/re/ai.md "Interface to weapons").
  *
  * The AI port (src/ai.c) calls these at the points where the original calls into the weapons,
- * effects and scoring code. ai_ext_stub.c has do-nothing stand-ins (weak symbols) until the
- * weapons branch provides the real ones (launch_weapon 1068:2334 and the projectile code,
- * spawn_explosion 389f, smoke 99ce, craters 38bf:036d, maybe_score_ground_kill b02b, the threat
- * counters af2c/af62/afad). Object ids are mission ids (g_mis.obj index + 1; 1 = player). */
+ * effects and scoring code; ai_ext.c maps them onto src/weapons.h (launch_weapon 1068:2334 and
+ * the projectiles, spawn_explosion 389f, smoke 99ce, craters 38bf:036d, maybe_score_ground_kill
+ * b02b, the threat counters af2c/af62/afad); tests/ai logs them instead. Object ids are mission ids (g_mis.obj index + 1; 1 = player). */
 #ifndef SU_AI_EXT_H
 #define SU_AI_EXT_H
 #include <stdbool.h>

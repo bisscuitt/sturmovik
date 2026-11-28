@@ -53,5 +53,7 @@ extern int16_t g_live_projectiles;
 /* damage hooks: c688 (display broken: 0 RWR, 1 HZ, 2 compass) and 1cf6/1d16 (gauges broken) */
 void cockpit_break_display(int which);
 void cockpit_break_gauges(void);
+/* rwr_contact_add 1068:bdb1 (a new projectile appears on the RWR at once) */
+void cockpit_rwr_add(robj *o);
 
 #endif
