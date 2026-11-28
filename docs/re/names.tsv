@@ -1100,3 +1100,14 @@ DS:baaf	g_eject_phase	0 seat, 1 falling (chute allowed), 2/3 chute opening, 4 ch
 DS:bab0	g_eject_timer	clock_sec of the next eject phase step
 DS:015a	g_orbit_yaw	view 5 (circling) camera yaw, += 0x28 per frame
 DS:e601	g_clock_last_ticks	u32 DS:e605 at the last game_clock_tick / resync
+32e6:04b4	collide_heightmap_3pt	heightmap_sample at p0, the midpoint, p1 (carry = hit)
+32e6:04f8	collide_rotate_points	rotate2d(-heading) of p0/p1 (x, z) about DS:0106
+32e6:0a73	collide_ground_plane	segment vs y = 0; hit point -> DS:e6be
+32e6:0b7d	collide_test_leaf	objects of a quadtree leaf (far list) against the segment
+32e6:0c3a	collide_test_chain	object chain (+4) against the segment, recursing into groups
+32e6:0ceb	collide_grid_lookup	quadtree descent by hi16 x/z (unsigned), DS = grid seg
+32e6:0d11	collide_grid_build	quadtree node over (x0, z0, x1, z1) hi16 units, recursive
+1068:7c52	nearest_airfield_dist	min runway_box_dist from the player over DS:e468[DS:b4c8]
+DS:e696	g_collide_grid_1000	quadtree segment for objects with flag 0x1000
+DS:e698	g_collide_grid_0100	quadtree segment for objects with flag 0x100
+DS:e69e	g_collide_mask	flag mask (build: any bit; query: mask|1, all bits)
