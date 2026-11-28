@@ -181,6 +181,7 @@ int view_main(int argc, char **argv)
      * fitted against DOSBox captures; the FM code that sets it is not traced yet) */
     v.player->pitch = 8;
     v.player->flags &= ~OBJ_STATIC;
+    v.player->flags |= OBJ_GEAR;
     for (int i = 0; i < sc.n; i++) {
         wobj *o = &sc.o[i];
         int32_t y = (o->y << 8) + exe_u16(exe_dsa(o->desc) + 0x28);

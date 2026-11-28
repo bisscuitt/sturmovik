@@ -555,6 +555,16 @@ static void cull_list(robj *o)
     }
 }
 
+/* Pre-draw hooks (model header +2/+4, called by draw_object c6fa) toggle draw-tree nodes between
+ * 0x03 (list) and 0x01 (empty leaf). Only the Su-25's is ported: 38bf:02f2 shows the near
+ * model's node DS:a487 (6 faces: landing gear) only for the player with FM +0x1a6 set. */
+static void predraw_hook(const drec *r)
+{
+    const msub *m = r->model;
+    if (m->hdr == exe_dsa(0xa007) && exe_dsa(0xa487) < g_exe.len)
+        g_exe.img[exe_dsa(0xa487)] = (r->obj->flags & OBJ_GEAR) ? 3 : 1;
+}
+
 void render_view(framebuffer *fb, rworld *w, const rcamera *cam, rstats *st)
 {
     raster *rs = &g_r.rs;
@@ -602,6 +612,7 @@ void render_view(framebuffer *fb, rworld *w, const rcamera *cam, rstats *st)
             fprintf(stderr, "obj %-8s rel %7d %6d %7d yaw %4d lod %d view %6d %6d %6d n%2d clip %x\n", r->mdl->name,
                     (r->obj->x - cam->x) >> 8, (r->obj->y - cam->y) >> 8, (r->obj->z - cam->z) >> 8, r->obj->yaw,
                     r->model == &r->mdl->sub[1], r->vx, r->vy, r->vz, r->n, r->clip);
+        predraw_hook(r);
         rdraw_object(r);
     }
     if (st) {

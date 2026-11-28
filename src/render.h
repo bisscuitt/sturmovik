@@ -14,6 +14,7 @@
 #define OBJ_STATIC 0x0002
 #define OBJ_SKYHIDE 0x0004
 #define OBJ_QUEUED 0x0008
+#define OBJ_GEAR 0x4000   /* port-only: player Su-25 with gear down (FM +0x1a6), see su25 hook */
 
 typedef struct robj {
     uint16_t desc;            /* +0 descriptor (DS offset) */
