@@ -1,0 +1,5 @@
+# Python packages for the test suites and tools (tools/setup-test-env.sh installs them into .venv).
+# unicorn: x86 emulator that runs the original code for the tests/{fm,collide,weapons,ai,sound} references.
+unicorn==2.1.4
+# Pillow: PNG/PPM comparison in tests/hud/hudcmp.py and the picture/model tools in tools/.
+pillow==10.2.0
