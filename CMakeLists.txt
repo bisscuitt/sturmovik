@@ -15,6 +15,7 @@ add_executable(sturmovik
     src/screens.c
     src/platform_sdl.c
     src/exe.c
+    src/world.c
 )
 target_compile_options(sturmovik PRIVATE -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(sturmovik PRIVATE SDL3::SDL3 m)
