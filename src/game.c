@@ -37,6 +37,7 @@
 #include "mission.h"
 #include "model.h"
 #include "platform.h"
+#include "modern.h"
 #include "render_int.h"
 #include "sound.h"
 #include "damage.h"
@@ -210,6 +211,12 @@ static void shake_update(game_t *g)
 /* shake_apply 382d:0158 on VGA (mode 4, DS:de43 set): CRTC start address = DS:30c4 +
  * (DS:30c5 & 0x50): one unit = 4 pixels in mode 13h, 0x50 = one 320-pixel row. The picture
  * moves 4 px left / 1 row up; what scrolls in is video memory past the page (black here). */
+static void shake_offset(const game_t *g, int *dx, int *dy) /* the same shift for the modern display */
+{
+    *dx = (g->shake_ph[0] & 1) * 4;
+    *dy = (g->shake_ph[1] & 0x50) ? 1 : 0;
+}
+
 static const framebuffer *shake_frame(game_t *g, framebuffer *tmp)
 {
     int off = (g->shake_ph[0] & 1) * 4 + (g->shake_ph[1] & 0x50) * 4;
@@ -227,8 +234,11 @@ static void frame_pace(game_t *g)
         g_fake_ticks += (uint32_t)(g_game_opts.ticks > 0 ? g_game_opts.ticks : 6);
         return;
     }
-    int min = g_game_opts.min_ticks > 0 ? g_game_opts.min_ticks : 6;
-    while ((int)(timer_ticks() - g_last_ticks) < (min >> g->time_accel ? min >> g->time_accel : 1)) plat_delay(1);
+    int min = g_game_opts.min_ticks > 0 ? g_game_opts.min_ticks : 6, dx, dy;
+    shake_offset(g, &dx, &dy);
+    /* with interpolation (modern display) the wait shows in-between frames */
+    while ((int)(timer_ticks() - g_last_ticks) < (min >> g->time_accel ? min >> g->time_accel : 1))
+        if (!modern_idle(g->fb, dx, dy)) plat_delay(1);
 }
 
 /* ------------------------------------------------------------------ flight script */
@@ -457,7 +467,7 @@ static int wait_key(game_t *g)
     }
     plat_set_pad_menu(true); /* menu bar, pause and prompts: pad d-pad/A/B act as arrows/Enter/Esc */
     for (;;) {
-        plat_present(g->fb);
+        if (!modern_present(g->fb, 0, 0)) plat_present(g->fb);
         int k;
         if (!plat_poll_game(&k)) {
             g_quit = true;
@@ -768,6 +778,7 @@ static void set_view_mode(game_t *g, int mode) /* 1068:1593 */
     g->look_pitch = g->look_yaw = 0;
     hud_look_reset(); /* DS:e6e5 = 1 */
     render_view_switch(&g->world); /* view_flush_cache, one frame at stride 1 */
+    modern_cut();                  /* modern display: no interpolation across the switch */
 }
 
 /* rotate2d 1ec0:79f5 about DS:0106 = (0,0) on 16-bit units, then << 8 onto the subject */
@@ -1196,6 +1207,7 @@ static bool handle_key(game_t *g, int k)
         return true;
     case 0x4c01: g->look_pitch = g->look_yaw = 0; hud_look_reset(); return true; /* 1068:0a39 */
     case KEY_F12: help_show(g); return true; /* key help overlay (port addition) */
+    case 0x8500: modern_toggle(); return true; /* F11: modern / original display (port addition) */
     case 0x3b00: set_view_mode(g, VIEW_COCKPIT); return true;
     case 0x3c00: set_view_mode(g, VIEW_REVERSE); return true;
     case 0x3d00: /* F3: the campaign map (in the cockpit: panel off, map, panel on via the queue) */
@@ -1289,7 +1301,9 @@ static void sound_frame(game_t *g)
 static void write_shot(game_t *g, const char *path)
 {
     static framebuffer tmp;
-    plat_screenshot(shake_frame(g, &tmp), path);
+    int dx, dy;
+    shake_offset(g, &dx, &dy);
+    if (!modern_screenshot(g->fb, dx, dy, path)) plat_screenshot(shake_frame(g, &tmp), path);
     fprintf(stderr, "game: frame %u clock %u.%02u: %s (status %d, %d kts, alt %d, hdg %d)\n", g->frame,
             g->clock_sec, (unsigned)(g->clock & 0xff) * 100 / 256, path, fm_status(&g->fm), fm_speed_kts(&g->fm),
             (int)(fm_y(&g->fm) >> 8), fm_heading(&g->fm));
@@ -1335,8 +1349,10 @@ static void draw_frame(game_t *g)
     weapons_render_begin(g, g->view_mode == VIEW_COCKPIT); /* DS:0114 (1068:121b) */
     g_render_drawn = ai_wake_robj; /* the drawn objects' brains think every frame (454a) */
     g_render_hooks.obj_word = obj_word;
+    modern_frame_begin(); /* modern display: keep the 3D picture before the 2D layers */
     render_view(g->fb, &g->world, &g->cam, &st);
     g_render_drawn = NULL;
+    modern_frame_render(&g->world, &g->cam); /* and draw the world again, hi-res (no side effects) */
     weapons_render_end();
     if (hidden) hidden->flags = saved;
     hud_draw(g);
@@ -1538,7 +1554,9 @@ bool game_run(framebuffer *fb)
         }
         if (!headless()) {
             static framebuffer tmp;
-            plat_present(shake_frame(g, &tmp));
+            int dx, dy;
+            shake_offset(g, &dx, &dy);
+            if (!modern_present(g->fb, dx, dy)) plat_present(shake_frame(g, &tmp));
         }
         g->input_suppress = 0;
         weapons_frame_projectiles(g); /* projectiles 24a4, explosions 39fd, smoke 9aeb */

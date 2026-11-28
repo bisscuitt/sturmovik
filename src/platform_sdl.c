@@ -11,6 +11,10 @@ static bool g_headless;
 static SDL_Gamepad *g_pad;
 static SDL_Joystick *g_joy;
 
+static int g_win_w, g_win_h;
+static bool g_fullscreen;
+static int g_tex_w = SCREEN_W, g_tex_h = SCREEN_H; /* current texture / logical presentation */
+
 static void pad_open_first(void);
 static bool pad_device_event(const SDL_Event *e);
 static int pad_event_code(const SDL_Event *e, bool menu);
@@ -28,7 +32,8 @@ int plat_init(const char *title, int scale, bool headless)
     }
     if (headless) return 0;
     SDL_InitSubSystem(SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK); /* optional: pads/flight sticks */
-    if (!SDL_CreateWindowAndRenderer(title, SCREEN_W * scale, SCREEN_H * scale * 6 / 5, SDL_WINDOW_RESIZABLE, &g_win, &g_ren)) {
+    int ww = g_win_w > 0 ? g_win_w : SCREEN_W * scale, wh = g_win_h > 0 ? g_win_h : SCREEN_H * scale * 6 / 5;
+    if (!SDL_CreateWindowAndRenderer(title, ww, wh, SDL_WINDOW_RESIZABLE | (g_fullscreen ? SDL_WINDOW_FULLSCREEN : 0), &g_win, &g_ren)) {
         fprintf(stderr, "SDL window: %s\n", SDL_GetError());
         return -1;
     }
@@ -52,9 +57,80 @@ void plat_shutdown(void)
     SDL_Quit();
 }
 
+/* the texture and logical presentation for a w x h picture (pixels 1.2 times as tall as wide) */
+static bool use_texture(int w, int h)
+{
+    if (g_tex && g_tex_w == w && g_tex_h == h) return true;
+    if (g_tex) SDL_DestroyTexture(g_tex);
+    g_tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+    if (!g_tex) return false;
+    g_tex_w = w, g_tex_h = h;
+    SDL_SetRenderLogicalPresentation(g_ren, w, h * 6 / 5, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    /* the original screen: nearest; a hi-res canvas: sharp but even pixels at any window size */
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+    SDL_SetTextureScaleMode(g_tex, w == SCREEN_W && h == SCREEN_H ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_PIXELART);
+#else
+    SDL_SetTextureScaleMode(g_tex, w == SCREEN_W && h == SCREEN_H ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR);
+#endif
+    return true;
+}
+
+void plat_present_canvas(const uint8_t *src, int w, int h, const uint8_t *pal)
+{
+    if (g_headless || !use_texture(w, h)) return;
+    void *px;
+    int pitch;
+    if (!SDL_LockTexture(g_tex, NULL, &px, &pitch)) return;
+    for (int y = 0; y < h; y++) {
+        uint32_t *row = (uint32_t *)((uint8_t *)px + (size_t)y * (size_t)pitch);
+        const uint8_t *s = src + (size_t)y * (size_t)w;
+        for (int x = 0; x < w; x++) {
+            const uint8_t *c = pal + s[x] * 3;
+            row[x] = (uint32_t)c[0] << 16 | (uint32_t)c[1] << 8 | c[2];
+        }
+    }
+    SDL_UnlockTexture(g_tex);
+    SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 255);
+    SDL_RenderClear(g_ren);
+    SDL_RenderTexture(g_ren, g_tex, NULL, NULL);
+    SDL_RenderPresent(g_ren);
+}
+
+int plat_screenshot_canvas(const uint8_t *src, int w, int h, const uint8_t *pal, const char *path)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    fprintf(f, "P6\n%d %d\n255\n", w, h);
+    for (size_t i = 0; i < (size_t)w * (size_t)h; i++) fwrite(pal + src[i] * 3, 1, 3, f);
+    fclose(f);
+    return 0;
+}
+
+void plat_set_window(int w, int h, bool fullscreen)
+{
+    g_win_w = w, g_win_h = h;
+    g_fullscreen = fullscreen;
+}
+
+void plat_window_size(int *w, int *h)
+{
+    *w = *h = 0;
+    if (g_win) SDL_GetWindowSizeInPixels(g_win, w, h);
+}
+
+bool plat_is_headless(void) { return g_headless; }
+
+int plat_refresh_hz(void)
+{
+    const SDL_DisplayMode *m = g_win ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_win)) : NULL;
+    return m && m->refresh_rate > 1 ? (int)lround(m->refresh_rate) : 60;
+}
+
+uint64_t plat_ticks_ns(void) { return SDL_GetTicksNS(); }
+
 void plat_present(const framebuffer *fb)
 {
-    if (g_headless) return;
+    if (g_headless || !use_texture(SCREEN_W, SCREEN_H)) return;
     void *px;
     int pitch;
     if (!SDL_LockTexture(g_tex, NULL, &px, &pitch)) return;

@@ -699,6 +699,10 @@ static void draw_callback(int fi)
 
 void render_project(int32_t x, int32_t y, int32_t z, int *sx, int *sy) /* world_to_screen 1ec0:591f */
 {
+    if (g_render_hd) { /* gameplay draw callbacks during the modern pass */
+        rhd_project(x, y, z, sx, sy);
+        return;
+    }
     vrec t = {x, y, z, NOT_PROJ, 0};
     project(&t);
     *sx = t.sx;
@@ -713,7 +717,7 @@ void render_project_plain(int32_t x, int32_t y, int32_t z, int *sx, int *sy) /* 
     g_r.long_proj = lp;
 }
 
-const drec *render_cur_rec(void) { return g_rec; }
+const drec *render_cur_rec(void) { return g_render_hd ? rhd_cur_rec() : g_rec; }
 
 static void dispatch(int fi)
 {

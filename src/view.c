@@ -4,7 +4,7 @@
  *   sturmovik --view [--data DIR] [--year 1991] [--mission recon.s] [--variant N] [--seed N]
  *                    [--tod 0..4] [--detail 0..2] [--alt 1000] [--cam cockpit|panel|chase|side|front|reverse|over|free]
  *                    [--pos X,Y,Z] [--hpr YAW,PITCH,ROLL] [--zoom N] [--start X,Z,HEADING]
- *                    [--shot OUT.ppm] [--headless]
+ *                    [--shot OUT.ppm] [--headless] [modern display options: --res N --aspect A --view-dist M ...]
  *
  * Interactive: arrows turn, PgUp/PgDn pitch, A/Z altitude, W/S move, F1/F2/F4/F5/F9 views,
  * +/- zoom, Backspace panel, P print camera, Esc quit.
@@ -29,6 +29,7 @@
 #include "fixmath.h"
 #include "fm.h"
 #include "model.h"
+#include "modern.h"
 #include "pic.h"
 #include "platform.h"
 #include "render.h"
@@ -239,6 +240,7 @@ int view_main(int argc, char **argv)
         else if (!strcmp(a, "--headless")) headless = true;
         else if (!strcmp(a, "--cockpit")) overlay = true;
         else if (!strcmp(a, "--noplayer")) noplayer = true;
+        else if (modern_arg(argc, argv, &i)) continue;
         else {
             fprintf(stderr, "usage: sturmovik --view [--data DIR] [--year 1991] [--mission recon.s] [--variant N] [--seed N]\n"
                             "        [--tod 0..4] [--detail 0..2] [--alt 1000] [--cam cockpit|panel|chase|side|side2|front|reverse|over|free] [--zoom 7]\n"
@@ -344,6 +346,12 @@ int view_main(int argc, char **argv)
     int cp_key = -1;
     if (overlay && pic_load("CP_FRG2.PIC", &cp) == 0) cp_key = cp.px[40 * cp.w + 160];
 
+    modern_args_apply();
+    {
+        int ww, wh;
+        modern_window_size(&ww, &wh);
+        plat_set_window(ww, wh, g_modern.fullscreen);
+    }
     if (plat_init("Sturmovik view", 3, headless || shot) != 0) return 1;
     bool quit = false;
     if (fly && !fly_script) fly_t0 = plat_ticks_ms();
@@ -380,16 +388,18 @@ int view_main(int argc, char **argv)
         render_follow_camera(v.stars, spheres, &c);
         memset(g_fb.pixels, 0, sizeof g_fb.pixels);
         rstats st;
+        modern_frame_begin();
         render_view(&g_fb, &w, &c, &st);
+        modern_frame_render(&w, &c);
         v.player->flags |= OBJ_ACTIVE;
         if (cp_key >= 0 && v.mode == CAM_COCKPIT && v.panel) pic_blit(&cp, g_fb.pixels, SCREEN_W, SCREEN_H, 0, 0, cp_key);
         if (shot) {
-            plat_screenshot(&g_fb, shot);
+            if (!modern_screenshot(&g_fb, 0, 0, shot)) plat_screenshot(&g_fb, shot);
             fprintf(stderr, "cam %d,%d,%d hpr %d,%d,%d zoom %d: %d objects, %d faces\n", c.x >> 8, c.y >> 8, c.z >> 8,
                     c.yaw, c.pitch, c.roll, c.zoom, st.objects_drawn, st.faces_drawn);
             break;
         }
-        plat_present(&g_fb);
+        if (!modern_present(&g_fb, 0, 0)) plat_present(&g_fb);
         int key;
         if (!plat_poll(&key)) break;
         if (fly && key) {

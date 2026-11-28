@@ -189,7 +189,7 @@ void model_free_all(void)
     for (int i = 0; i < NDESC; i++) {
         model *m = g_models[i];
         if (!m) continue;
-        for (int k = 0; k < 2; k++) { free(m->sub[k].v); free(m->sub[k].link); free(m->sub[k].dig); }
+        for (int k = 0; k < 2; k++) { free(m->sub[k].v); free(m->sub[k].link); free(m->sub[k].dig); free(m->sub[k].hv); }
         free(m);
         g_models[i] = NULL;
     }

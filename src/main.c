@@ -9,6 +9,7 @@
 #include "frontend.h"
 #include "game.h"
 #include "input.h"
+#include "modern.h"
 #include "pic.h"
 #include "platform.h"
 #include "rng.h"
@@ -52,7 +53,11 @@ static void usage(void)
             "       sturmovik --overlay-test | --mission-dump FILE.S   mission runtime checks (missiontool.c)\n"
             "       sturmovik --view [--help]   3D world viewer (see view.c)\n"
             "       sturmovik --fly | --fly-script FILE   flight-model dev mode (see view.c)\n"
-            "       sturmovik --play-song [NAME] | --sfx ID[,A,B] [--wav OUT.wav] [--device adlib|pc]   (soundtool.c)\n");
+            "       sturmovik --play-song [NAME] | --sfx ID[,A,B] [--wav OUT.wav] [--device adlib|pc]   (soundtool.c)\n"
+            "  modern display (opt-in; README \"Modern display\"): --res N (3D at N x 320x200, 1..8),\n"
+            "           --aspect 4:3|16:9|16:10|21:9|W:H|window, --view-dist M (1..8), --interp | --no-interp,\n"
+            "           --modern (= --res 4 --aspect window --view-dist 2 --interp), --classic (original, ignore\n"
+            "           the settings file), --window WxH, --fullscreen; F11 in flight switches it on/off\n");
 }
 
 int main(int argc, char **argv)
@@ -99,6 +104,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--max-frames") && i + 1 < argc) g_game_opts.max_frames = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--shot-dir") && i + 1 < argc) g_game_opts.shot_dir = argv[++i];
         else if (!strcmp(argv[i], "--shot-every") && i + 1 < argc) g_game_opts.shot_every = atoi(argv[++i]);
+        else if (modern_arg(argc, argv, &i)) continue;
         else { usage(); return 2; }
     }
     if (ea_open(data) != 0) {
@@ -115,6 +121,14 @@ int main(int argc, char **argv)
 
     /* no screen given: play the game from the roster (interactive) */
     if (!screen && !shot && !headless) screen = "frontend";
+    /* modern display: the settings file only for interactive play, the flags always */
+    if (!(headless || shot)) modern_load_settings();
+    modern_args_apply();
+    {
+        int ww, wh;
+        modern_window_size(&ww, &wh);
+        plat_set_window(ww, wh, g_modern.fullscreen);
+    }
     if (screen) {
         if (plat_init("Sturmovik", 3, headless || shot) != 0) return 1;
         bool ok = false;
