@@ -33,8 +33,13 @@ bool plat_poll_game(int *key_out);
 bool plat_pad_axes(int *x, int *y);
 /* Pad extras for flight: right stick (look, dead-zoned), triggers 0..32767 (throttle up/down);
  * for a plain joystick with a throttle lever, *throttle_abs = 0..100 %, else -1.
- * False if no pad/joystick is connected. */
+ * False if no pad/joystick is connected. Axes, inversion, dead zones, curves and the throttle
+ * mode come from the settings ([gamepad]/[joystick], controls.h). */
 bool plat_pad_extra(int *look_x, int *look_y, int *throttle_up, int *throttle_down, int *throttle_abs);
+/* true: *throttle_abs is an absolute throttle setting (throttle = absolute); false: the lever
+ * is followed in steps (the default) */
+bool plat_pad_throttle_absolute(void);
+int plat_pad_throttle_step_ms(void); /* stepped throttle: ms per 5 % step (default 100) */
 /* Button layout for plat_poll_game: menu (arrows/Enter/Esc) while a modal menu or pause waits,
  * flight otherwise. The front end's plat_poll_dos always uses the menu layout. */
 void plat_set_pad_menu(bool menu);

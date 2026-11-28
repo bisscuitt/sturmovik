@@ -13,6 +13,7 @@
 #include "platform.h"
 #include "rng.h"
 #include "screens.h"
+#include "settings.h"
 #include "title.h"
 #include "view.h"
 
@@ -39,6 +40,9 @@ static void usage(void)
             "           Home End KpMinus KpPlus Comma, *N = repeat previous N times\n"
             "  --picks  results for the game's RNG calls, in call order (reproduce a capture)\n"
             "  --cfg    su25.cfg to load/save (default $XDG_CONFIG_HOME/sturmovik/su25.cfg)\n"
+            "  --settings FILE  settings.ini (default $XDG_CONFIG_HOME/sturmovik/settings.ini, created\n"
+            "           with commented defaults on the first windowed run; headless runs read none\n"
+            "           unless this is given)\n"
             "  --screen debrief: load the mission (--mission N, --picks), run --hooks, end the flight as\n"
             "           --end ctrlq|eject|chute|home|crash [--fate N], then the debrief chain;\n"
             "           --hooks k0,e69*8 = kill of slot 0 / mission event 0x45 x8; --debrief-picks re-scripts\n"
@@ -60,6 +64,7 @@ int main(int argc, char **argv)
     const char *data = "su25", *shot = NULL, *picname = "LOAD2.PIC", *screen = NULL;
     const char *keys = NULL, *picks = NULL, *cfg = NULL, *place = NULL;
     const char *end = "ctrlq", *hooks = NULL, *dpicks = NULL;
+    const char *settings_file = NULL;
     int fate = -1, raw = -1;
     int mission = -1, variant = -1;
     unsigned seed = 1;
@@ -81,6 +86,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--keys") && i + 1 < argc) keys = argv[++i];
         else if (!strcmp(argv[i], "--picks") && i + 1 < argc) picks = argv[++i];
         else if (!strcmp(argv[i], "--cfg") && i + 1 < argc) cfg = argv[++i];
+        else if (!strcmp(argv[i], "--settings") && i + 1 < argc) settings_file = argv[++i];
         else if (!strcmp(argv[i], "--place") && i + 1 < argc) place = argv[++i];
         else if (!strcmp(argv[i], "--mission") && i + 1 < argc) mission = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--variant") && i + 1 < argc) variant = atoi(argv[++i]);
@@ -101,6 +107,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--shot-every") && i + 1 < argc) g_game_opts.shot_every = atoi(argv[++i]);
         else { usage(); return 2; }
     }
+    /* settings.ini: interactive runs use the default file; headless/scripted runs only --settings */
+    settings_init(settings_file, !(headless || shot));
     if (ea_open(data) != 0) {
         fprintf(stderr, "cannot open game archives in '%s' (need original SU25.0-SU25.6)\n", data);
         return 1;

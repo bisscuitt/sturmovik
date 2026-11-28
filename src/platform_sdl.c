@@ -4,6 +4,8 @@
 #include <math.h>
 #include <stdio.h>
 
+#include "controls.h"
+
 static SDL_Window *g_win;
 static SDL_Renderer *g_ren;
 static SDL_Texture *g_tex;
@@ -186,6 +188,20 @@ static int game_code(const SDL_KeyboardEvent *k)
     return c > 0xff ? 0 : c;
 }
 
+/* in flight the keys go through the bindings (controls.h: key ids, settings [keyboard]) */
+static int flight_key(const SDL_KeyboardEvent *k)
+{
+    int id = pc_scan(k->scancode);
+    if (id) id |= 0x100;
+    else if (k->key == SDLK_RETURN || k->key == SDLK_KP_ENTER) id = 0x0d;
+    else if (k->key == SDLK_ESCAPE) id = 0x1b;
+    else if (k->key == SDLK_BACKSPACE) id = 0x08;
+    else if (k->key == SDLK_TAB) id = 0x09;
+    else if (k->key >= 0x20 && k->key < 0x7f) id = (int)k->key;
+    int mods = ((k->mod & SDL_KMOD_SHIFT) ? CK_SHIFT : 0) | ((k->mod & SDL_KMOD_CTRL) ? CK_CTRL : 0);
+    return id ? controls_key(id, mods, game_code(k)) : game_code(k);
+}
+
 /* ---- gamepads / joysticks ------------------------------------------------------------
  * The first connected pad (SDL gamepad mapping) or, failing that, the first plain joystick
  * is used. Devices present at start-up are opened in plat_init; hot-plug events are handled
@@ -193,6 +209,7 @@ static int game_code(const SDL_KeyboardEvent *k)
  * one layout for menus (front end, in-flight menu, pause), another in flight. */
 static bool g_pad_menu;   /* true: menu button layout (set by plat_set_pad_menu) */
 static int g_menu_axis;   /* left-stick direction last reported as an arrow in menus */
+static bool g_trig_down[2]; /* flight: LT/RT pressed past half way (bindable as buttons) */
 
 /* SU25_PAD=<name substring> picks one device when several are connected (case-insensitive) */
 static bool pad_wanted(const char *name)
@@ -284,35 +301,18 @@ static int pad_menu_code(int button)
     }
 }
 
-/* flight layout (the stick itself is the left stick, see plat_pad_axes; triggers = throttle
- * and right stick = look are read by the game loop) */
-static int pad_flight_code(int button)
-{
-    switch (button) {
-    case SDL_GAMEPAD_BUTTON_SOUTH: return ' ';           /* fire */
-    case SDL_GAMEPAD_BUTTON_EAST: return 0x0d;           /* next target */
-    case SDL_GAMEPAD_BUTTON_WEST: return 'g';            /* gear */
-    case SDL_GAMEPAD_BUTTON_NORTH: return 'b';           /* wheel brakes */
-    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return 'q';   /* previous weapon */
-    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return 'w';  /* next weapon */
-    case SDL_GAMEPAD_BUTTON_DPAD_UP: return 0x3b00;      /* F1 cockpit */
-    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return 0x3f00;    /* F5 chase */
-    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return 'v';       /* airbrake */
-    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return 'z';      /* next waypoint */
-    case SDL_GAMEPAD_BUTTON_BACK: return 0x1b;           /* menu */
-    case SDL_GAMEPAD_BUTTON_START: return 0x10;          /* Ctrl-P pause */
-    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return 'd';      /* flare */
-    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return 0x4c01;  /* recentre the view */
-    default: return 0;
-    }
-}
+/* flight layout: the [gamepad] bindings (controls.c; defaults A fire, B next target, X gear,
+ * Y brakes, LB/RB weapon -/+, d-pad up/down cockpit/chase, left/right airbrake/waypoint, Back
+ * menu, Start pause, stick clicks flare / recentre the view). The stick, look and throttle
+ * axes are read by the game loop (plat_pad_axes, plat_pad_extra). */
+static int pad_flight_code(int button) { return controls_pad_button(button); }
 
-/* a plain joystick (flight stick): trigger = fire, button 2 = next target, then gear/brakes */
+/* a plain joystick (flight stick): [joystick] bindings (default trigger = fire, button 2 = next
+ * target, then gear, brakes, weapon -/+, airbrake, waypoint) */
 static int joy_code(int button)
 {
-    static const int map[] = {' ', 0x0d, 'g', 'b', 'q', 'w', 'v', 'z'};
     if (g_pad_menu) return button == 0 ? 0x0d : button == 1 ? 0x1b : 0;
-    return button < (int)(sizeof map / sizeof map[0]) ? map[button] : 0;
+    return controls_joy_button(button);
 }
 
 /* pad event -> key code (0 = none) */
@@ -326,8 +326,16 @@ static int pad_event_code(const SDL_Event *e, bool menu)
         if (!g_joy || SDL_GetJoystickID(g_joy) != e->jbutton.which) return 0;
         return joy_code(e->jbutton.button);
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
+        if (!g_pad || SDL_GetGamepadID(g_pad) != e->gaxis.which) return 0;
+        if (!menu) { /* flight: a trigger pressed past half way is a button */
+            int t = e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER ? 0 : e->gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER ? 1 : -1;
+            if (t < 0) return 0;
+            bool down = e->gaxis.value > (g_trig_down[t] ? 12000 : 16000);
+            bool press = down && !g_trig_down[t];
+            g_trig_down[t] = down;
+            return press ? controls_pad_button(t ? PADB_RT : PADB_LT) : 0;
+        }
         /* menus: the left stick acts as arrow keys, one press per push */
-        if (!menu || !g_pad || SDL_GetGamepadID(g_pad) != e->gaxis.which) return 0;
         if (e->gaxis.axis != SDL_GAMEPAD_AXIS_LEFTX && e->gaxis.axis != SDL_GAMEPAD_AXIS_LEFTY) return 0;
         int v = e->gaxis.value, dir = 0;
         if (e->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) dir = v < -20000 ? 0x4800 : v > 20000 ? 0x5000 : 0;
@@ -353,7 +361,7 @@ bool plat_poll_game(int *key_out)
         if (e.type == SDL_EVENT_QUIT) return false;
         if (pad_device_event(&e)) continue;
         if (e.type == SDL_EVENT_KEY_DOWN) {
-            if (!drop_repeat(&e.key)) *key_out = game_code(&e.key);
+            if (!drop_repeat(&e.key)) *key_out = g_pad_menu ? game_code(&e.key) : flight_key(&e.key);
         } else {
             *key_out = pad_event_code(&e, g_pad_menu);
         }
@@ -366,7 +374,7 @@ bool plat_poll_game(int *key_out)
 static void pad_deadzone(int *x, int *y, int dz)
 {
     double fx = *x, fy = *y, m = sqrt(fx * fx + fy * fy);
-    if (m < dz) {
+    if (m < dz || m == 0 || dz >= 32767) { /* (dz is a setting: 0 = no dead zone) */
         *x = *y = 0;
         return;
     }
@@ -377,21 +385,62 @@ static void pad_deadzone(int *x, int *y, int dz)
     *y = (int)(fy > 32767 ? 32767 : fy < -32767 ? -32767 : fy);
 }
 
+static int pad_axis(int axis)
+{
+    if (axis == PAD_AXIS_TRIGGERS)
+        return SDL_GetGamepadAxis(g_pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) - SDL_GetGamepadAxis(g_pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
+    return axis >= 0 && axis < SDL_GAMEPAD_AXIS_COUNT ? SDL_GetGamepadAxis(g_pad, (SDL_GamepadAxis)axis) : 0;
+}
+
+static int joy_axis(int axis) { return axis >= 0 && axis < SDL_GetNumJoystickAxes(g_joy) ? SDL_GetJoystickAxis(g_joy, axis) : 0; }
+
+/* [gamepad]/[joystick] response: sensitivity * |v|^curve (the identity at the defaults), inversion */
+static int shape(int v, const controls_axes *c, bool invert)
+{
+    if (c->curve != 1.0 || c->sensitivity != 1.0) {
+        double f = pow(fabs(v / 32767.0), c->curve) * c->sensitivity * 32767.0;
+        f = f > 32767 ? 32767 : f;
+        v = v < 0 ? -(int)f : (int)f;
+    }
+    return invert ? -v : v;
+}
+
 bool plat_pad_axes(int *x, int *y)
 {
+    const controls_axes *c = g_pad ? controls_pad_axes() : controls_joy_axes();
     if (g_pad) {
-        *x = SDL_GetGamepadAxis(g_pad, SDL_GAMEPAD_AXIS_LEFTX);
-        *y = SDL_GetGamepadAxis(g_pad, SDL_GAMEPAD_AXIS_LEFTY);
-        pad_deadzone(x, y, 6000);
-        return true;
+        *x = pad_axis(c->axis_x);
+        *y = pad_axis(c->axis_y);
+    } else if (g_joy && SDL_GetNumJoystickAxes(g_joy) >= 2) {
+        *x = joy_axis(c->axis_x);
+        *y = joy_axis(c->axis_y);
+    } else {
+        return false;
     }
-    if (g_joy && SDL_GetNumJoystickAxes(g_joy) >= 2) {
-        *x = SDL_GetJoystickAxis(g_joy, 0);
-        *y = SDL_GetJoystickAxis(g_joy, 1);
-        pad_deadzone(x, y, 1500);
-        return true;
-    }
-    return false;
+    pad_deadzone(x, y, c->deadzone);
+    *x = shape(*x, c, c->invert_x);
+    *y = shape(*y, c, c->invert_y);
+    return true;
+}
+
+/* an absolute throttle axis -> 0..100 %: centred axes (sticks, levers, RT-LT) forward/negative =
+ * 100 %, a single trigger pulled = 100 % */
+static int throttle_pct(int v, bool centred, bool invert, bool round)
+{
+    int pct = centred ? ((32767 - v) * 100 + (round ? 32767 : 0)) / 65534 : (v * 100 + (round ? 16383 : 0)) / 32767;
+    pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    return invert ? 100 - pct : pct;
+}
+
+bool plat_pad_throttle_absolute(void)
+{
+    return (g_pad ? controls_pad_axes() : controls_joy_axes())->throttle == THR_ABSOLUTE;
+}
+
+int plat_pad_throttle_step_ms(void)
+{
+    int ms = (g_pad ? controls_pad_axes() : controls_joy_axes())->step_ms;
+    return ms > 0 ? ms : 100;
 }
 
 bool plat_pad_extra(int *look_x, int *look_y, int *throttle_up, int *throttle_down, int *throttle_abs)
@@ -399,20 +448,35 @@ bool plat_pad_extra(int *look_x, int *look_y, int *throttle_up, int *throttle_do
     *look_x = *look_y = *throttle_up = *throttle_down = 0;
     *throttle_abs = -1;
     if (g_pad) {
-        *look_x = SDL_GetGamepadAxis(g_pad, SDL_GAMEPAD_AXIS_RIGHTX);
-        *look_y = SDL_GetGamepadAxis(g_pad, SDL_GAMEPAD_AXIS_RIGHTY);
-        pad_deadzone(look_x, look_y, 8000);
-        *throttle_up = SDL_GetGamepadAxis(g_pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
-        *throttle_down = SDL_GetGamepadAxis(g_pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
+        const controls_axes *c = controls_pad_axes();
+        *look_x = pad_axis(c->look_x);
+        *look_y = pad_axis(c->look_y);
+        pad_deadzone(look_x, look_y, c->look_deadzone);
+        if (c->invert_look_x) *look_x = -*look_x;
+        if (c->invert_look_y) *look_y = -*look_y;
+        if (c->throttle == THR_STEP) {
+            /* held triggers step the throttle (the game loop counts > 8000 as held) */
+            int up = SDL_GetGamepadAxis(g_pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER);
+            int dn = SDL_GetGamepadAxis(g_pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER);
+            int t = c->trigger_threshold;
+            *throttle_up = t == 8000 ? up : up > t ? 32767 : 0;
+            *throttle_down = t == 8000 ? dn : dn > t ? 32767 : 0;
+        } else if (c->throttle == THR_ABSOLUTE && c->throttle_axis >= 0) {
+            int a = c->throttle_axis;
+            if (a == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || a == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER)
+                *throttle_abs = throttle_pct(pad_axis(a), false, c->throttle_invert, true);
+            else /* RT-LT is positive when pulled: negate it to "forward" */
+                *throttle_abs = throttle_pct(a == PAD_AXIS_TRIGGERS ? -pad_axis(a) : pad_axis(a), true, c->throttle_invert, true);
+        }
         return true;
     }
     if (g_joy) {
         /* flight sticks usually put the throttle lever on axis 2 (or 3 with a twist rudder) */
+        const controls_axes *c = controls_joy_axes();
         int n = SDL_GetNumJoystickAxes(g_joy);
-        if (n >= 3) {
-            int v = SDL_GetJoystickAxis(g_joy, n >= 4 ? 3 : 2);
-            *throttle_abs = (32767 - v) * 100 / 65534; /* lever forward (negative) = 100% */
-        }
+        int a = c->throttle_axis == -1 ? (n >= 4 ? 3 : 2) : c->throttle_axis;
+        if (c->throttle != THR_OFF && (n >= 3 || c->throttle_axis != -1) && a >= 0 && a < n)
+            *throttle_abs = throttle_pct(SDL_GetJoystickAxis(g_joy, a), true, c->throttle_invert, c->throttle == THR_ABSOLUTE); /* forward = 100% */
         return true;
     }
     return false;
