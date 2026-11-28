@@ -85,7 +85,10 @@ typedef struct {
     /* --- frame bookkeeping --- */
     uint32_t frame;          /* frames run */
     bool paused;
-    /* (HUD and cockpit keep their own module state in hud.c / cockpit.c) */
+    /* (HUD and cockpit keep their own module state in hud.c / cockpit.c; extra loop state they
+     * need goes in these sections, append-only) */
+    /* -- hud: -- */
+    /* -- cockpit: -- */
 } game_t;
 
 extern game_t g_game;
