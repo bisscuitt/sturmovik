@@ -1099,3 +1099,4 @@ DS:ba9b	g_eject_canopy_vel	3 x {cur, target, rate} canopy velocity records
 DS:baaf	g_eject_phase	0 seat, 1 falling (chute allowed), 2/3 chute opening, 4 chute open
 DS:bab0	g_eject_timer	clock_sec of the next eject phase step
 DS:015a	g_orbit_yaw	view 5 (circling) camera yaw, += 0x28 per frame
+DS:e601	g_clock_last_ticks	u32 DS:e605 at the last game_clock_tick / resync

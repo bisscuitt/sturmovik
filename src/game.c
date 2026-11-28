@@ -51,7 +51,7 @@ static const uint8_t k_ground[5] = {0x5a, 0x54, 0x08, 0x52, 0x07};
 
 static uint32_t g_fake_ticks;    /* headless timer */
 static uint64_t g_ms0;
-static uint32_t g_last_ticks;    /* DS:e5c1 */
+static uint32_t g_last_ticks;    /* DS:e601: timer ticks at the last game_clock_tick */
 
 static bool headless(void) { return g_game_opts.script != NULL || !input_interactive(); }
 
