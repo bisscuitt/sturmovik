@@ -33,10 +33,13 @@ $GH build/re/ghidra su25 -import build/re/SU25_UNP.EXE -overwrite \
 ## Running the engine
 ```sh
 cmake -S . -B build/cmake && cmake --build build/cmake
-./build/cmake/sturmovik --screen frontend          # roster -> Pravda -> missions -> briefing -> map -> loadout
+./build/cmake/sturmovik --screen frontend          # title -> roster -> Pravda -> missions -> briefing -> map -> loadout
+./build/cmake/sturmovik --no-intro                 # straight to the roster (any key also skips the title)
+./build/cmake/sturmovik --protect                  # ask the manual's copy-protection word after the title
 ./build/cmake/sturmovik --screen roster --headless --keys Enter,"Ivan",Enter --shot out.ppm
 ```
-`--screen` also takes `protect`, `pravda`, `missions`, `briefing`, `map`, `weapons` (with `--mission N --variant N`).
+The title sequence (with its music) is shown when playing; headless/scripted runs skip it unless `--intro`. The copy-protection quiz is off unless `--protect` (three wrong answers quit, as in the original).
+`--screen` also takes `title` (headless: `--title-at TICKS --shot OUT`), `protect`, `pravda`, `missions`, `briefing`, `map`, `weapons` (with `--mission N --variant N`).
 Sound: the original `ADLDRIVE.DRV` / `IBMDRIVE.DRV` code from your archives runs on a small 8086 interpreter (`src/x86.c`) driving an emulated OPL2 or the PC speaker:
 ```sh
 ./build/cmake/sturmovik --play-song --wav song.wav            # ADLRUSSI.SNG (title music)
@@ -56,7 +59,7 @@ tests/run_all.sh --only fm,ai  # chosen suites (--list shows them)
 The suites compare the port with DOSBox captures of the original (`build/shots`, `build/dosbox-*`) and with the original code run under unicorn, so they need your game data in `su25/`, `build/assets` (`ealib.py extract`) and `build/re/SU25_UNP.EXE` (`unexepack.py`); the emulator suites (fm, collide, sound, weapons, ai) are skipped without unicorn. All Python-using scripts honour `PY` (alias `PYTHON`), defaulting to `.venv/bin/python` if it exists, else `python3`. Per-suite logs go to `build/test-logs/`. For CI, configure with `cmake -DSTURMOVIK_WERROR=ON` to make compiler warnings errors.
 
 ## Controls
-Run `./build/cmake/sturmovik --data su25` and the game starts at the pilot roster. Menus show their keys on screen; in flight, **F12** shows this table over the paused game.
+Run `./build/cmake/sturmovik --data su25` and the game starts with the title sequence (any key: the pilot roster; Esc: quit prompt). Menus show their keys on screen; in flight, **F12** shows this table over the paused game.
 
 **Flying (keyboard, as the original)**
 | Key | Action |
