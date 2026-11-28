@@ -32,8 +32,24 @@ void x86_free(x86 *c)
 }
 
 /* ---- memory ---- */
-static inline uint8_t rb(x86 *c, uint32_t a) { return c->mem[a & 0xfffff]; }
-static inline void wb(x86 *c, uint32_t a, uint8_t v) { c->mem[a & 0xfffff] = v; }
+static inline bool chk(x86 *c, uint32_t a, bool wr)
+{
+    if (c->memchk && !c->memchk(c->user, a, wr)) {
+        c->error = 5;
+        return false;
+    }
+    return true;
+}
+static inline uint8_t rb(x86 *c, uint32_t a)
+{
+    a &= 0xfffff;
+    return chk(c, a, false) ? c->mem[a] : 0;
+}
+static inline void wb(x86 *c, uint32_t a, uint8_t v)
+{
+    a &= 0xfffff;
+    if (chk(c, a, true)) c->mem[a] = v;
+}
 static inline uint16_t rw(x86 *c, uint16_t seg, uint16_t off)
 {
     return (uint16_t)(rb(c, x86_lin(seg, off)) | rb(c, x86_lin(seg, (uint16_t)(off + 1))) << 8);
@@ -364,17 +380,20 @@ static void grp3(x86 *c, modrm *m, int w)
 static void step(x86 *c)
 {
     uint32_t start = x86_lin(c->s[X86_CS], c->ip);
+    uint16_t ip0 = c->ip;
     int rep = 0; /* 0 none, 1 repz/rep, 2 repnz */
     g_seg_override = -1;
     uint8_t op;
     for (;;) {
         op = fetch8(c);
+        if (c->opcount) c->opcount[op]++; /* prefixes count too */
         if (op == 0x26 || op == 0x2e || op == 0x36 || op == 0x3e) g_seg_override = (op >> 3) & 3;
         else if (op == 0xf3) rep = 1;
         else if (op == 0xf2) rep = 2;
         else if (op == 0xf0) continue; /* lock */
         else break;
     }
+    if (c->trace) c->trace(c->user, c, c->s[X86_CS], ip0, op);
     modrm m;
     int w = op & 1;
     if (op < 0x40 && (op & 7) < 6) { /* ALU r/m,reg ; reg,r/m ; acc,imm */
