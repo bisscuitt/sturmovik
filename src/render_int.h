@@ -6,6 +6,21 @@
 #include "raster.h"
 #include "render.h"
 
+/* image cache entry (far_alloc'd by draw_object c6fa, 0x1e-byte header): the visible faces and
+ * the screen offsets of the vertices from the projected object centre, replayed while the camera
+ * angles, zoom and the object stay put (987c), re-recorded otherwise (97f7) */
+typedef struct rimage {
+    uint32_t frame;           /* +0 render context frame */
+    int16_t yaw, pitch, roll; /* +4/+6/+8 camera angles */
+    int16_t zoom;             /* +a (+c/+e aspect: constant here) */
+    uint16_t desc;            /* +18 */
+    const msub *model;        /* +1a */
+    int16_t n;                /* +1c precision shift */
+    int nv, nf;
+    int16_t off[MODEL_MAX_VERTS][2];
+    int16_t face[MODEL_MAX_FACES + 1];
+} rimage;
+
 /* draw record (0x16 bytes in the original) */
 typedef struct drec {
     const msub *model;        /* +0 */
@@ -14,6 +29,8 @@ typedef struct drec {
     uint8_t n;                /* +5 precision shift */
     int16_t vx, vy, vz;       /* +6/+8/+a view position (model units << n) */
     int32_t dist;             /* +c Manhattan distance, raw */
+    rimage *img;              /* +10 cached image (from the view cache) */
+    robj *parent;             /* +12 */
     robj *obj;                /* +14 */
     const model *mdl;
 } drec;
@@ -33,6 +50,8 @@ typedef struct {
     bool sky_only;            /* DS:06a1 */
     bool long_proj;           /* DS:e023 */
     int faces;
+    uint32_t frame;           /* render context +2 */
+    const rview *view;
 } rstate;
 
 extern rstate g_r;
@@ -41,8 +60,10 @@ extern rstate g_r;
  * projection of a 16.16 view-space point with its settings (world_to_screen 1ec0:591f) */
 const drec *render_cur_rec(void);
 void render_project(int32_t x, int32_t y, int32_t z, int *sx, int *sy);
+/* the plain project_vertex 8362 (never the long path) */
+void render_project_plain(int32_t x, int32_t y, int32_t z, int *sx, int *sy);
 
-/* draw_object 1ec0:c6fa */
+/* draw_object 1ec0:c6fa (r->img: the record's image, replaced/freed as the original does) */
 void rdraw_object(drec *r);
 
 /* matrix helpers (Q14, row-major) */

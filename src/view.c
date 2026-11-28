@@ -265,7 +265,7 @@ int view_main(int argc, char **argv)
     wscene sc;
     wscene_build(&sc, &wf, have_m ? &mf : NULL, variant, 0, year - 1991, seed);
 
-    render_set_detail(detail);
+    render_detail_startup(detail);
     rworld w;
     rworld_init(&w, 0x43080, 0x43080);
     w.sky = k_sky[tod];
@@ -278,6 +278,8 @@ int view_main(int argc, char **argv)
     int32_t px = sc.start[0] << 8, pz = (sc.start[2] << 8) - 0x5dc00;
     int heading = sc.start_heading;
     if (have_start) { px = start[0] << 8; pz = start[1] << 8; heading = start[2]; }
+    robj *spheres;
+    render_add_sky_objects(&w, tod, detail, &v.stars, &spheres);
     /* mission_load_world: the player (global list) and its shadow, created before the files */
     uint16_t su25 = model_desc_by_name("su25"), su25sh = model_desc_by_name("su25sh");
     v.player = rworld_add(&w, su25, px, exe_u16(exe_dsa(su25) + 0x28), pz, heading, true);
@@ -292,8 +294,8 @@ int view_main(int argc, char **argv)
         int32_t y = (o->y << 8) + exe_u16(exe_dsa(o->desc) + 0x28);
         rworld_add(&w, o->desc, o->x << 8, y, o->z << 8, o->heading, o->global);
     }
-    if (tod == 1 || tod == 2) v.stars = rworld_add(&w, model_desc_by_name("stars"), 0, 0, 0, 0, true);
     rworld_build(&w);
+    render_set_detail(&w, detail);
 
     static fm_t fmst;
     fly_ev *fev = NULL;
@@ -375,7 +377,7 @@ int view_main(int argc, char **argv)
         make_camera(&v, &c);
         bool hide = v.mode == CAM_COCKPIT || noplayer;
         if (hide) v.player->flags &= ~OBJ_ACTIVE;
-        if (v.stars) { v.stars->x = c.x; v.stars->y = c.y; v.stars->z = c.z; }
+        render_follow_camera(v.stars, spheres, &c);
         memset(g_fb.pixels, 0, sizeof g_fb.pixels);
         rstats st;
         render_view(&g_fb, &w, &c, &st);

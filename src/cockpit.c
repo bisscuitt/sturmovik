@@ -16,6 +16,7 @@
 #include "pic.h"
 #include "raster.h"
 #include "rng.h"
+#include "weapons.h"
 
 uint8_t g_damage[0x1e];
 uint8_t g_threat_illum[4];
@@ -486,7 +487,9 @@ static void contact_add(robj *o) /* bdb1 */
     c->brain = 0;
     uint16_t fl = obj_flags(o);
     if (!(fl & 0x800)) {
-        c->brain = fl; /* 37f0: the projectile record of o; with none AX is still o's flags */
+        /* 37f0: the projectile record of o (with none AX is still o's flags: a nonzero
+         * garbage record; the port keeps the projectile's own lock state instead) */
+        c->brain = fl ? fl : 1;
         c->colour = k_rwr_col[4];
     } else {
         uint16_t cls = cls_of(o);
@@ -502,7 +505,10 @@ static void rwr_scan(robj *list) /* bd08 */
         if ((obj_flags(o) & 0x6001) != 0x2001 || on_scope(o)) continue;
         int32_t d = abs(o->z - p->z) + abs(o->x - p->x); /* dist_xz 1068:97ac */
         if (d > s_rng) continue;
-        /* (flag 0x20 groups would recurse into +0x18; the port's world has no group objects) */
+        if (o->flags & OBJ_GROUP) { /* groups: their children (bd67) */
+            rwr_scan(o->child);
+            continue;
+        }
         int x, y;
         if (project(o, &x, &y)) contact_add(o);
     }
@@ -555,8 +561,7 @@ static void rwr_draw(void) /* be2d */
         uint8_t col = c->colour;
         if (c->brain) {
             col = c->colour = k_rwr_col[4];
-            uint16_t a = exe_u16(exe_dsa((uint16_t)(c->brain + 8))), b = exe_u16(exe_dsa((uint16_t)(c->brain + 0xa)));
-            if (a && a == b) {
+            if (weapons_proj_locked(o) == 1) { /* record +8 (target) == +0xa, nonzero */
                 col = c->colour = k_rwr_col[3];
                 rs_put_pixel(R(), x, y, RS_CW(col & 0x7f, 0xff));
                 continue;

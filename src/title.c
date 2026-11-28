@@ -321,8 +321,9 @@ bool title_sequence(framebuffer *fb)
     memset(&s, 0, sizeof s);
     rworld_init(&s.w, 0x10000, 0x10000);
     for (int i = 0; i < NOBJ; i++) s.o[i] = rworld_add(&s.w, k_desc[i], 0, 0, 0, 1, true);
-    render_set_detail(g_career.detail);
-    rworld_build(&s.w); /* global list E, D, C, B, A like the stack chain */
+    render_detail_startup(g_career.detail);
+    rworld_build(&s.w);
+    rworld_set_context(&s.w, true, 1, 0, true, 0x19, 0x50); /* title_sequence 2f5e:2d0e */ /* global list E, D, C, B, A like the stack chain */
     rcamera cam = {0};
     cam.vw = SCREEN_W, cam.vh = SCREEN_H, cam.zoom = 8;
     g_text_fg = 0; /* DS:0210 = 0xff00: black, no background box */

@@ -151,6 +151,8 @@ void career_defaults(void)
     g_career.sound_device = 2; /* AdLib (DS:d972: pc 1, adlib 2) */
     g_career.detail = 2;
     g_career.cockpit_speed = 1;
+    g_career.b7 = 1;
+    g_career.b9 = 1; /* DS:010f: the HUD also in the outside views */
     g_career.flicker = 1;
     g_career.weather_pending = 1;
     pilot_clear_current();

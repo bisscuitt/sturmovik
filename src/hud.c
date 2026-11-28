@@ -307,27 +307,18 @@ void hud_windscreen_hit(void) /* FUN_1068_b8de (layout DS:2524 words 8..11) */
     }
 }
 
-/* update_look_marker 1ec0:b2f0: where the aircraft's nose (0, 0, 30000) projects with the camera
- * turned by the look angles. The original runs it through camera_build_matrix 6e18 and
- * world_to_screen 591f; this is the same projection in floating point (approximate). */
+/* update_look_marker 1ec0:b2f0 (render.c) */
 static void update_look_marker(const game_t *g)
 {
-    if (g->look_yaw == 0 && g->look_pitch == 0) {
+    if (!g->look_yaw && !g->look_pitch) { /* the view centre DS:d979/d97b */
         H.look_sx = H.cx;
         H.look_sy = H.cy;
         return;
     }
-    double ya = g->look_yaw * 3.14159265358979 / 1440.0, pa = g->look_pitch * 3.14159265358979 / 1440.0;
-    /* nose direction in camera space: yaw then pitch of the camera, nose = world +z */
-    double x = -sin(ya), z0 = cos(ya);
-    double y = -z0 * sin(pa), z = z0 * cos(pa);
-    if (z <= 0) {
-        H.look_sx = H.look_sy = 10000;
-        return;
-    }
-    double f = (double)(1 << g->zoom);
-    H.look_sx = (int16_t)(H.cx - x * f / z);
-    H.look_sy = (int16_t)(H.cy - y * 20.0 / 23.0 * f / z);
+    int sx, sy;
+    render_look_marker(g->look_yaw, g->look_pitch, &sx, &sy);
+    H.look_sx = (int16_t)sx;
+    H.look_sy = (int16_t)sy;
 }
 
 /* draw_target_bracket 1068:2f7f (x, y, a, b, colour): octagon with half-sides a (flat edges at

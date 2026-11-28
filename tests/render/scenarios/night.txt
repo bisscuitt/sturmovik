@@ -1,0 +1,11 @@
+# RECON 1991 at night (the p-series of tools/frontend_regress.sh): STARS, night colours
+# picks: 5,0,1,20,0,2,6,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15
+# keys: Enter,Enter,Enter,Enter,Enter,Enter,Enter,Enter,Enter
+0 shot cockpit
+1 key F5
+3 shot chase
+4 key F9
+6 shot overhead
+7 key sF5
+9 shot front
+10 end

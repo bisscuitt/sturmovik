@@ -1,0 +1,23 @@
+# RECON 1991, day, Lieskau: every outside view parked on the runway
+# picks: 0,0,1,20,0,2,6,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15
+# keys: Enter,Enter,Enter,Enter,Enter,Enter,Enter,Enter,Enter
+0 shot cockpit
+1 key BS
+3 shot nopanel
+4 key F2
+6 shot reverse
+7 key F4
+9 shot side
+10 key F5
+12 shot chase
+13 key F6
+15 shot track
+16 key F9
+18 shot overhead
+19 key F9
+21 shot overhead2
+22 key sF4
+24 shot side2
+25 key sF5
+27 shot front
+28 end

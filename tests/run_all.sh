@@ -48,6 +48,7 @@ SUITES=(
 "sound         | emu  |tests/sound/compare.sh"
 "weapons       | emu  |tests/weapons/run.sh"
 "ai            | emu  |tests/ai/run.sh"
+"render        | emu  |tests/render/run.sh"
 )
 
 if [ $list = 1 ]; then printf '%s\n' "${SUITES[@]}"; exit 0; fi
