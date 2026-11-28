@@ -295,10 +295,107 @@ bool roster_screen(void)
 
 /* ---- TODO stubs ---- */
 void frontend_select_mission(int index, int variant) { (void)index; g_mission_variant = variant; }
-bool pravda_screen(void) { return false; }
 bool mission_select_screen(void) { return false; }
 bool briefing_screen(void) { return false; }
 bool show_mission_map(bool briefing) { (void)briefing; return false; }
 bool weapons_loadout_screen(void) { return false; }
 bool weapons_loadout_only(void) { return false; }
 int frontend_run(void) { return roster_screen() ? 0 : 1; }
+
+/* ---------------- Pravda (2f5e:1513..17ad) ---------------- */
+
+static picture g_faces;      /* DS:25da */
+static char *g_pravda_buf;   /* DS:b854, 4000 bytes */
+static uint8_t g_paper;      /* DS:b858 */
+static uint8_t g_story_used[9]; /* DS:b89a */
+
+/* maybe_init_difficulty_flags 1068:aa92: weather 0..4 from 3 random bits (table DS:1df4) */
+static void pick_weather(void)
+{
+    static const uint8_t tbl[5] = {3, 4, 5, 6, 7};
+    if (!g_career.weather_pending) return;
+    unsigned r = rng_bits(3);
+    g_career.weather = 0;
+    while (g_career.weather < 5 && tbl[g_career.weather] < r) g_career.weather++;
+    g_career.weather_pending = 0;
+}
+
+static int pravda_pick_story(bool campaign)
+{
+    int i;
+    do i = campaign ? (int)rng_random(3) + 6 : (int)rng_random(9);
+    while (g_story_used[i]);
+    g_story_used[i] = 1;
+    return i;
+}
+
+static void pravda_draw_headline_story(void) { draw_wrapped_text(g_paper, NULL, 0xac, 0x48, 0x84, 0x78); }
+
+static void pravda_draw_page(void)
+{
+    static const char *months[5] = {"November", "December", "January", "February", "March"}; /* DS:2650 */
+    char date[40];
+    pick_weather();
+    ui_screen_reset();
+    gfx_fill_rect(0x2e, 0x4d, 0x20, 0x20, 0, PATTERN_SOLID);
+    int fx = (int)rng_random(3) << 5;
+    int fy = (int)rng_random(3) << 5;
+    gfx_blit(&g_faces, fx, fy, 0x20, 0x20, 0x2e, 0x4d);
+    gfx_set_font(&g_font_4x6);
+    int day = (int)rng_random(0x1c) + 1;
+    int month = (int)rng_random(5);
+    snprintf(date, sizeof date, "%s %d, 199%d", months[month], day, g_career.p.year + 1);
+    gfx_fill_rect(0x5b, 0x39, 0x5a, 8, g_paper, PATTERN_SOLID);
+    gfx_text(0x5e, 0x3a, date);
+    text_pages_reset(strings_bin_get(g_career.weather + 0x25));
+    draw_wrapped_text(g_paper, NULL, 0xe8, 7, 0x44, 0x38);
+    memset(g_story_used, 0, sizeof g_story_used);
+    text_pages_reset(strings_bin_get(pravda_pick_story(true) + 0x2b));
+    draw_wrapped_text(g_paper, NULL, 0x10, 0x4c, 0x1c, 0x26);
+    text_next_page();
+    draw_wrapped_text(g_paper, NULL, 0x10, 0x70, 0x42, 0x4e);
+    text_pages_reset(strings_bin_get(pravda_pick_story(false) + 0x2b));
+    draw_wrapped_text(g_paper, NULL, 0x5c, 0x48, 0x46, 0x32);
+    text_pages_reset(strings_bin_get(pravda_pick_story(false) + 0x2b));
+    draw_wrapped_text(g_paper, NULL, 0x58, 0x7e, 0x50, 0x40);
+    gfx_set_font(&g_font_prop);
+    gfx_fill_rect(2, 0xbc, 0xa6, 10, 8, PATTERN_SOLID); /* DS:cd2d == 0 -> 8 */
+    g_text_fg = 15;
+    gfx_text(4, 0xbd, "\x15\x16 Year  \x1a\x19 More  \x1d Accept");
+    g_text_fg = 0;
+    strings_bin_concat(g_pravda_buf, 4000, 2, g_career.p.year * 2 + 0x65);
+    text_pages_reset(g_pravda_buf);
+    pravda_draw_headline_story();
+}
+
+bool pravda_screen(void)
+{
+    pilot *p = &g_career.p;
+    uint8_t min_year = (p->total_score == 0 && p->medals == 0) ? 0 : p->year;
+    static char buf[4000];
+    g_pravda_buf = buf;
+    g_paper = 0x12; /* DS:cd2c (256 colours) */
+    ui_screen_reset();
+    gfx_load_screen_pic("pravda");
+    gfx_load_pic("faces", &g_faces);
+    input_flush();
+    pravda_draw_page();
+    int k;
+    for (;;) {
+        k = ui_wait_key();
+        if (k == '+' || k == '=' || k == KEY_KPPLUS) {
+            if (++p->year > 2) p->year = min_year;
+            pravda_draw_page();
+        } else if (k == '-' || k == '_' || k == KEY_KPMINUS) {
+            if (p->year == min_year) p->year = 2;
+            else p->year--;
+            pravda_draw_page();
+        } else if (text_handle_pgup_pgdn(k)) {
+            pravda_draw_headline_story();
+        }
+        if (k == KEY_ESC || k == KEY_ENTER) break;
+    }
+    pic_free(&g_faces);
+    p->pravda_ok = k == KEY_ENTER;
+    return k == KEY_ENTER;
+}
