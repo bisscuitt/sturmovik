@@ -64,7 +64,8 @@ init (order approximate):  dos_free_paragraphs 1ec0:36b8 -> DS:bab9 (mem_init 1e
        control device 2ea2:0a51(DS:d956); fonts 2b7e:03d5/0004; load_palette 2ea2:0472 (palette.2)
        sound_init 3402:0002 + music; load_strings_bin 2f5e:0cfd; kbd_install 33da:000e; timer_install 382d:0008
 front: if DS:00d8 maybe_title_sequence 2f5e:2c44; if DS:00d9 copy_protection_quiz 2f5e:2574 (fail -> back to title)
-  loop: roster_screen 2f5e:2266 (if no active pilot) -> Pravda 2f5e:1cf1 -> mission_select_screen 2f5e:111e (scenario.bin)
+  loop: roster_screen 2f5e:2266 (if no active pilot or DS:00da; Esc -> title) -> Pravda 2f5e:1cf1 (if !pilot_pravda_ok or DS:00db;
+        Esc -> roster) -> mission_select_screen 2f5e:111e (scenario.bin; Esc -> Pravda). Flags 00d8..00dc start as 1,1,0,0,1
 setup: game_clock_reset 1068:ae00; pools (projectiles, explosions, smoke, decoys, eject);
        mission_init 1068:aad5 -> mission_load_world 7e8e -> load_scenario_file 81d2 (199N.w, then the mission .S)
        world grid build 1ec0:b80a/4c71/54dd; time of day 1068:ac81; render ctx 1068:154e
@@ -341,6 +342,19 @@ exit:  config_save 3857:056e (su25.cfg incl. pilots); remove timer/kbd; sound_sh
   - title 2c44; roster 2266 (Up/Down, Enter, +/- rank, D delete, L/S load/save)
   - Pravda 1591 (date, weather, 4 news, campaign story); map 1ba8
   - funeral/brag/solitude/square (2f5e:10bc..10e5)
+- **Front-end details** (established while porting `src/frontend.c`; every screen is 0 px against DOSBox, see `tools/frontend_regress.sh`):
+  - Colours on VGA: DS:cd2c = 1 (256-colour palette indices), DS:cd2d = 0. Titles and selected entries use 4, body text 0, key help 15.
+  - `gfx_fill_rect` takes `colour | pattern<<8`; 0xff is solid. Pattern 0x5a is a 50% checkerboard (odd rows use the high nibble, even rows the low one, bit `x&3`): roster bottom strip, popup shadows.
+  - `blit_rect` 2c67 on MCGA skips colour 0 (2c67:0398); `bitmap_blit` 1ec0:c0f5 is opaque.
+  - Text glyphs 0x15..0x1f of prop.fnt are the key icons (− + SPACE ESC PgDn PgUp ↑ ↓ ↵ ← →); MISC pic holds map markers.
+  - `draw_wrapped_text` 2f5e:1dfd(fill, title, h, w, y, x): any byte 01..1f except 13 forces a line break (drawn as its 0-width glyph); after a line, spaces and control bytes are skipped except 01, so `01 01` = blank line but `0a 0a` = one break. A word that overflows backs off to the last space/control. The next page pointer goes to DS:e6f5[page].
+  - `expand_report_template` 2f5e:0415 (switch table at 2f5e:0859, decoded from raw bytes): `text_insert(s, n)` deletes n bytes at the cursor and inserts s, then the scan continues 1 byte later, so several inserts at one cursor come out in reverse order. Codes: 00 end, 01/04/0e/10 kept, 02 section break (DS:b708[]), 03 → byte 13, 05 nn place name of mission slot nn, 06 mission+total score (strings 0x24), 07 fate/landing story (0x12+random(5), 0x17, 0x38+fate, 0x3e+fate, 0x7e), 08 promotion (0x6c/0x6d) + mission medals + "PERSONNEL REPORT" (once), 09 aircraft damage report (DS:e7fe, DS:bab4), 0a "enemy's" (0x23+year), 0b weather report (0x59 + 0x25+weather + wind 0x60/0x61, both empty), 0c "SU-25", 0d repair cost DS:e800, 0f strings 0x58, 11 rank, 12 career medals, 13 score or "New pilot.", 14 name.
+  - Roster template DS:2750 `Name: 14 01 Rank: 11 01 Summary: 13 12`. Career ribbons are blitted transparently and never erased, so they stay on screen when moving to a pilot with fewer medals (the original does this too).
+  - Pravda RNG order: pick_weather (if DS:1df3), face sx, face sy (random(3)*32 in faces pic), day random(28)+1, month random(5) (Nov..Mar, DS:2650), campaign story random(3)+6, two stories random(9) (rejecting used ones). Headline = strings 0x65+2*year and the next entry.
+  - Mission placement (1068:81d2) as needed by the map: position mode 2 = `random(count of unused locations of type t)`, counted in table order; the slot's place name is the location's name byte. Confirmed: the picks that reproduce the waypoints of a capture also reproduce the place name in its briefing.
+  - Map: `world_to_map_xy` x = (pos_x>>16)*211/1031 + {3,98,61}[year] − 4, y = 0xb6 − (pos_z>>16)*183/1031 (positions in memory are file units <<8). Legend at DS:2668 {236,86},{8,84},{4,84}; the landing waypoint is listed last.
+  - Loadout: weapon id per hardpoint DS:314e; stock DS:3172[id][rank]; Up/−: previous id with stock, Down/+: next id until the list's 0xffff; Left/Right walk DS:31f9. Weapon 12 is "empty" (+500 fuel each, DS:2c82). Leaving saves su25.cfg with the custom-loadout flag set.
+  - su25.cfg written by the port is read back correctly by the original.
 - **In-flight menu bar** 2d62:00d0: 5 menus (DS:106e count, DS:1070 0x18-byte descriptors): ?, SOUND, CONTROL, VIEW, SIM. Popups use 2ea2:0553/05fa/0648.
 - **Disk swap and errors.**
   - 2ea2:06d2 shows "Please insert %s" and is used as a callback by the EALIB opener.

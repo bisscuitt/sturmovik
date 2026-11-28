@@ -3,21 +3,35 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "career.h"
 #include "ealib.h"
+#include "frontend.h"
+#include "input.h"
 #include "pic.h"
 #include "platform.h"
+#include "rng.h"
 #include "screens.h"
 
 static framebuffer g_fb;
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: sturmovik [--data DIR] [--headless] [--shot OUT.ppm] [--pic NAME.PIC] [--screen protect] [--seed N]\n");
+    fprintf(stderr,
+            "usage: sturmovik [--data DIR] [--headless] [--shot OUT.ppm] [--pic NAME.PIC] [--seed N]\n"
+            "                 [--screen protect|roster|pravda|missions|briefing|map|weapons|frontend]\n"
+            "                 [--keys K1,K2,...] [--picks N,N,...] [--cfg FILE] [--mission N] [--variant N] [--place NAME]\n"
+            "  --keys   scripted key presses (headless); the frame shown when they run out is saved\n"
+            "           to --shot. Tokens: a char, \"text\", Enter Esc BS Up Down Left Right PgUp PgDn\n"
+            "           Home End KpMinus KpPlus Comma, *N = repeat previous N times\n"
+            "  --picks  results for the game's RNG calls, in call order (reproduce a capture)\n"
+            "  --cfg    su25.cfg to load/save (default $XDG_CONFIG_HOME/sturmovik/su25.cfg)\n");
 }
 
 int main(int argc, char **argv)
 {
     const char *data = "su25", *shot = NULL, *picname = "LOAD2.PIC", *screen = NULL;
+    const char *keys = NULL, *picks = NULL, *cfg = NULL, *place = NULL;
+    int mission = -1, variant = -1;
     unsigned seed = 1;
     bool headless = false;
     for (int i = 1; i < argc; i++) {
@@ -27,6 +41,12 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--screen") && i + 1 < argc) screen = argv[++i];
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = (unsigned)atoi(argv[++i]);
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc) shot = argv[++i];
+        else if (!strcmp(argv[i], "--keys") && i + 1 < argc) keys = argv[++i];
+        else if (!strcmp(argv[i], "--picks") && i + 1 < argc) picks = argv[++i];
+        else if (!strcmp(argv[i], "--cfg") && i + 1 < argc) cfg = argv[++i];
+        else if (!strcmp(argv[i], "--place") && i + 1 < argc) place = argv[++i];
+        else if (!strcmp(argv[i], "--mission") && i + 1 < argc) mission = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--variant") && i + 1 < argc) variant = atoi(argv[++i]);
         else { usage(); return 2; }
     }
     if (ea_open(data) != 0) {
@@ -42,7 +62,29 @@ int main(int argc, char **argv)
     if (screen) {
         if (plat_init("Sturmovik", 3, headless || shot) != 0) return 1;
         bool ok = false;
-        if (!strcmp(screen, "protect")) ok = screen_protect(&g_fb, seed, !(headless || shot), shot);
+        bool interactive = !(headless || shot);
+        if (!strcmp(screen, "protect")) {
+            ok = screen_protect(&g_fb, seed, interactive, shot);
+        } else {
+            rng_seed((uint16_t)seed);
+            rng_script(picks);
+            career_set_paths(cfg, data);
+            input_init(&g_fb, interactive, keys, shot);
+            if (!frontend_init(&g_fb)) return 1;
+            frontend_select_mission(mission, variant);
+            frontend_set_place(place);
+            if (!strcmp(screen, "roster")) ok = roster_screen();
+            else if (!strcmp(screen, "pravda")) ok = pravda_screen();
+            else if (!strcmp(screen, "missions")) ok = mission_select_screen();
+            else if (!strcmp(screen, "briefing")) ok = briefing_screen();
+            else if (!strcmp(screen, "map")) ok = show_mission_map(true);
+            else if (!strcmp(screen, "weapons")) ok = weapons_loadout_only();
+            else if (!strcmp(screen, "frontend")) ok = frontend_run() == 0;
+            else { usage(); return 2; }
+            /* headless runs whose key script ended before the screen returned exit inside
+             * input_wait_key after writing the shot; here the screen returned normally */
+            input_snapshot();
+        }
         plat_shutdown();
         ea_close();
         return ok ? 0 : 1;

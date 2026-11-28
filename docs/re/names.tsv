@@ -131,7 +131,7 @@
 1068:a13f	player_detection_update	every 2s: detection state DS:e60b/e614, last known pos DS:e619
 1068:a360	enemy_intercept_dispatch	periodically scramble/vector enemy fighters to player (difficulty caps DS:1e24)
 1068:a759	projectile_detonate	impact damage to objects/player (d901), kill scoring, sounds
-1068:aa92	maybe_init_difficulty_flags	
+1068:aa92	pick_weather	if DS:1df3: weather DS:e669 = #entries of DS:1df4 {3,4,5,6,7} below rand_bits(3); clears DS:1df3 (Pravda and briefing use it)
 1068:aad5	mission_init	seed RNG, reset mission state, create world, load world+mission, fuel/time params from DS:1dfa table
 1068:ac81	apply_time_of_day	night/dusk settings from DS:e669 (sky colours DS:00e2/00e3)
 1068:ad02	apply_detail_level	draw distance 0x7f/0xff from DS:e666
@@ -924,7 +924,7 @@ DS:e386	g_mission_targets	5 near ptrs to mission target objects
 DS:e3a3	g_mission_result	4 crashed, 5 died of wounds, >2 = dead
 DS:e3a4	g_pilot_active	
 DS:e3a5	g_pilot_name	
-DS:e3c4	maybe_g_pilot_pravda_ok	record+0x20
+DS:e3c4	g_pilot_pravda_ok	record+0x20; set by Enter on Pravda; game_main skips Pravda while set
 DS:e3c5	maybe_g_debrief_flag	selects square vs brag / funeral path
 DS:e3d5	g_num_waypoints	map waypoints (records 12 bytes at DS:e3d7)
 DS:e3d7	g_waypoints	12-byte xyz each
@@ -963,3 +963,25 @@ DS:e6e3	g_look_sy
 DS:e7f9	g_dmg_jammers	
 DS:e80e	g_pilot_slots	4 x 0x38 pilot records (saved in su25.cfg)
 DS:e95e	g_crit_err	
+1068:7850	world_name_get	far ptr to world name table entry n (DS:0e3c), NULL if n >= count DS:b46c
+1068:789e	world_name_copy	(dst, n) copies world_name_get(n); template code 05 nn uses DS:e3d0[nn]
+2f5e:0ae7	draw_career_ribbons	tail of draw_rank_and_medals: 24x6 ribbons from medal pic (16, bit*6) at (220,72) stacked by 8, columns of 3 (never erased: they persist when switching roster slots)
+DS:00da	g_flag_force_roster	byte 0: roster only when no active pilot
+DS:00db	g_flag_force_pravda	byte 0: Pravda only while !g_pilot_pravda_ok
+DS:00dc	g_flag_mission_select	byte 1
+DS:1df3	g_weather_pending	byte 1 at start; pick_weather 1068:aa92 clears it
+DS:b864	g_roster_new_pilot	set after naming a new pilot; enables +/- rank
+DS:cd2c	g_ui_256colours	1 on MCGA/VGA: front end picks palette indices 0x2c/0x2b/0xda/0xae/0x12
+DS:cd2d	g_ui_alt_colours	0 on VGA: titles 4, map legend outline 1, loadout footer 0x0c, Pravda footer 8
+DS:e3d0	g_slot_place_name	per mission slot: world name index of the slot object's random location (template code 05 nn)
+DS:e7fe	g_aircraft_damage	debrief damage level: 0 undamaged, <5 light, <25 significant, else wrecked (template code 09)
+DS:e800	g_repair_cost	thousands of rubles (template code 0d)
+DS:2c82	g_fuel_bonus	+500 per empty hardpoint (weapon 12), set by weapons_loadout_screen
+DS:e6eb	g_text_page	current page of draw_wrapped_text
+DS:e6f1	g_text_pages	far ptr[23]: start of page n (n+1 written by draw_wrapped_text, NULL = last)
+DS:b708	g_template_sections	far ptr[]: [0] = template buffer, then one after each code 02; count DS:b706
+DS:3138	g_hardpoint_weapon_lists	near ptr[11] -> 5-byte entries {u16, u16, u8} per weapon id, 0xffff-terminated (hp 1..8: ids 0..12, hp 9/10: 0..2)
+DS:31ce	g_hardpoint_box	{x,y}[11] 24x32 weapon sprite boxes on the load screen
+DS:3206	g_hardpoint_label	{x,y}[11] label positions
+DS:3232	g_weapon_label_sprite	{sx,sy}[13] in weapons pic; heights DS:3266
+DS:31f9	g_hardpoint_order	hardpoints left to right {0,0,9,7,5,3,1,2,4,6,8,10,0} for Left/Right

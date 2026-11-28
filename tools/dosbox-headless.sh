@@ -5,12 +5,14 @@
 #   tools/dosbox-headless.sh type "text"
 #   tools/dosbox-headless.sh shot <out.png>     screenshot of the DOSBox window
 #   tools/dosbox-headless.sh stop
-# Env: SU25_EXE=path  boot a different (e.g. unpacked+patched) exe; SU25_CYCLES; SU25_DISPLAY
+# Env: SU25_EXE=path  boot a different (e.g. unpacked+patched) exe; SU25_CYCLES; SU25_DISPLAY;
+#      SU25_RUNDIR  private state dir (default build/dosbox) so parallel users don't clash
+#      SU25_CFG=path  put this su25.cfg next to the game before booting
 # Never touches the real display or audio: DISPLAY is a private Xvfb, SDL audio is the
 # dummy driver and every emulated sound device is disabled.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-RUN="$ROOT/build/dosbox"
+RUN="${SU25_RUNDIR:-$ROOT/build/dosbox}"
 DISP="${SU25_DISPLAY:-:97}"
 C="$RUN/c"
 mkdir -p "$RUN"
@@ -23,6 +25,7 @@ case "$cmd" in
 start)
   "$0" stop >/dev/null 2>&1 || true
   rm -rf "$C"; mkdir -p "$C/SU25"; cp "$ROOT"/su25/* "$C/SU25/"; [ -n "${SU25_EXE:-}" ] && cp "$SU25_EXE" "$C/SU25/SU25.EXE"
+  [ -n "${SU25_CFG:-}" ] && cp "$SU25_CFG" "$C/SU25/su25.cfg"
   cat > "$RUN/dosbox.conf" <<EOF
 [sdl]
 fullscreen=false

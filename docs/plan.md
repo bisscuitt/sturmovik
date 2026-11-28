@@ -27,6 +27,18 @@ The new engine is C17 + SDL3. It renders the original 320×200, 256-colour look 
 
 ## Phase 3: Engine (`src/`, C17 + SDL3), started
 Done: EALIB/LZSS, PXPK pictures, DeluxeFont text, 8-bit framebuffer + palette, headless screenshot mode, copy-protection screen (**pixel-identical** to DOSBox, `tools/shotdiff.sh`).
+Front end (`src/gfx.c`, `text.c`, `input.c`, `rng.c`, `career.c`, `mission.c`, `frontend.c`), all **0 px** against DOSBox
+(`tools/frontend_regress.sh`, 24 cases):
+- [x] shared UI layer: fills/dither, transparent/opaque blits, bevel popups, prop + 4x6 text, word wrap + paging,
+  report template engine (codes 0..0x14), `edit_text_line`, `popup_ask_key`, `draw_rank_and_medals`
+- [x] su25.cfg + pilot records (`$XDG_CONFIG_HOME/sturmovik/su25.cfg`, `--cfg`; falls back to reading `<data>/su25.cfg`)
+- [x] roster, Pravda, mission select, briefing pages, campaign map, weapons loadout; `--screen frontend` chains them
+  like `game_main` (title animation 2c44 not ported; copy protection is `--screen protect`)
+- [x] headless testing: `--keys` (scripted DOS key codes; the frame shown when they run out is saved to `--shot`)
+  and `--picks` (results of the game's RNG calls, to reproduce a capture)
+- [ ] debrief/medal/funeral/brag screens (report engine and `draw_rank_and_medals(0)` are in place, untested)
+- [ ] briefing text comes from a static parse of the overlay's entry 0; waypoints/place names from a simplified
+  placement pass (`src/mission.c`) that the real mission loader should replace
 1. platform: window, 8-bit framebuffer + palette, input, timer, OPL audio
 2. assets: C ports of the Python decoders
 3. UI/career: roster, briefings, Pravda/medal/funeral screens
