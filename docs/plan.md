@@ -27,6 +27,10 @@ The new engine is C17 + SDL3. It renders the original 320×200, 256-colour look 
 
 ## Phase 3: Engine (`src/`, C17 + SDL3), started
 Done: EALIB/LZSS, PXPK pictures, DeluxeFont text, 8-bit framebuffer + palette, headless screenshot mode, copy-protection screen (**pixel-identical** to DOSBox, `tools/shotdiff.sh`).
+
+3D renderer (`feature/renderer`): `src/exe.c` (EXEPACK unpack of the user's SU25.EXE), `fixmath.c`, `model.c` (PNT + EXE faces/trees via descriptors), `world.c` (.w/.S placement, RNG, 0x85 population), `render.c` (render_view: camera, frustum, grid, LOD, sort, horizon), `render_obj.c` (draw_object: shift-table/CSD vertex transform, side cache, draw tree, clip, primitives), `raster.c` (2D primitives, emulator-verified byte-identical to the original), `view.c` (`sturmovik --view`: headless `--shot` or fly-cam).
+- Outside views of the RECON airbase match DOSBox structurally (same objects, colours, draw order, horizon, stars); differences are a few pixels on edges plus a handful of far ground objects (see subsystems.md §4 "Renderer details" and the open list below).
+- Open: far forests/rivers crossing a side plane differ from the original (clipper arithmetic being ported exactly); control tower position; type-4 far callbacks (RUNWAY lights?, EXPLOSIO); pre-draw hooks (SU25/HOKUM/KC135/BRDM parts) and rotating parts (0x07 nodes); the image cache; the per-frame time-slicing (a still frame equals the stride-1 frame).
 1. platform: window, 8-bit framebuffer + palette, input, timer, OPL audio
 2. assets: C ports of the Python decoders
 3. UI/career: roster, briefings, Pravda/medal/funeral screens
