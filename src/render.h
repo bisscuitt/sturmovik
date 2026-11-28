@@ -153,5 +153,29 @@ void render_look_angles(int yaw, int pitch, int roll, int look_yaw, int look_pit
 
 /* render_view: horizon + all visible objects into fb (palette indices). */
 void render_view(framebuffer *fb, rworld *w, const rcamera *cam, rstats *st);
+/* one-shot: when set, the next render_view copies fb->pixels here after the objects are drawn
+ * and before the post hook (the 3D-only picture the modern compositor compares against) */
+extern uint8_t *g_render_snapshot;
+
+/* ------------------------------------------------------------------ modern pass (render_hd.c)
+ * A second, side-effect-free rendering of the same world for the optional modern display
+ * (higher resolution, wider aspect, longer view distance, interpolated frames). It never touches
+ * the objects' flags, the view cache, the AI wake hook or the game RNG, so the simulation runs
+ * exactly as with the original renderer alone. */
+typedef struct {
+    uint8_t *px;              /* target: (vw * scale) x (200 * scale), palette indices */
+    int scale;                /* hi-res pixels per original pixel (1..8) */
+    int vw;                   /* canvas width in original pixels (320 = 4:3, wider = widescreen) */
+    double view;              /* view distance multiplier (cull and LOD distances) */
+} rhd_target;
+extern bool g_render_hd;      /* set while the modern pass draws (gameplay callbacks check it) */
+/* record the frame's poses (objects of w, their render-time flags, the camera) for rhd_render;
+ * call right after the frame's render_view, with the same flags (hidden subject) applied */
+void rhd_capture(rworld *w, const rcamera *cam);
+/* the next capture starts a new interpolation interval (view switch, teleport) */
+void rhd_cut(void);
+/* draw the captured frame into t; alpha in [0,1] interpolates from the previous capture (1 =
+ * the last capture exactly). Returns the number of objects drawn. */
+int rhd_render(const rhd_target *t, rworld *w, double alpha);
 
 #endif

@@ -854,6 +854,22 @@ static int proj_dx(s32 x, s32 y, s32 z, int *dy)
     return sx - g_r.cx;
 }
 
+/* The debris triangles take random shapes from the game's RNG. The modern display draws the
+ * explosion a second time (render_hd.c, g_render_hd): it replays the shapes the original pass
+ * drew for that explosion instead of drawing new numbers, so the game's RNG is unaffected. */
+static uint8_t s_xbits[NEXPL][16], s_xn[NEXPL];
+static int s_xk, s_xi;
+static unsigned debris_shape(void)
+{
+    if (g_render_hd) {
+        if (s_xk < s_xn[s_xi]) return s_xbits[s_xi][s_xk++];
+        return (unsigned)(s_xi * 5 + s_xk++ * 3) & 3; /* not drawn by the original pass */
+    }
+    unsigned b = rng_bits(2);
+    if (s_xk < 16) s_xbits[s_xi][s_xk++] = (uint8_t)b, s_xn[s_xi] = (uint8_t)s_xk;
+    return b;
+}
+
 static void explosion_draw(const robj *o, uint16_t fn, int x, int y)
 {
     if (fn != 0x3c27) return;
@@ -861,6 +877,9 @@ static void explosion_draw(const robj *o, uint16_t fn, int x, int y)
     for (int i = NEXPL - 1; i >= 0; i--)
         if (O(E[i].obj) == o) { e = &E[i]; break; }
     if (!e) return;
+    s_xi = (int)(e - E);
+    s_xk = 0;
+    if (!g_render_hd) s_xn[s_xi] = 0;
     const drec *r = render_cur_rec();
     s16 el = (s16)((u16)W.g->clock - (u16)e->t0);
     if (!e->big) { /* 3a43 */
@@ -873,7 +892,7 @@ static void explosion_draw(const robj *o, uint16_t fn, int x, int y)
         for (int i = 0, k = 0; i < 8; i++, k += 12) {
             int16_t px = (int16_t)proj_dx((s32)((u32)(s32)geom_muldiv((s16)k, el, 0x100) << 16), 0, z, NULL), py = 0;
             geom_rotate2d(dss16((u16)(0xdd8 + 2 * ((e->seq + i) & 7))), &px, &py);
-            tri((int)rng_bits(2), px + x, py + y, si, 0xff0f);
+            tri((int)debris_shape(), px + x, py + y, si, 0xff0f);
         }
         return;
     }
@@ -889,7 +908,7 @@ static void explosion_draw(const robj *o, uint16_t fn, int x, int y)
     for (int i = 0, k = 0; i < 16; i++, k += 16) {
         int16_t px = (int16_t)proj_dx((s32)((u32)(s32)geom_muldiv((s16)k, el, 0x100) << 16), 0, z, NULL), py = 0;
         geom_rotate2d(dss16((u16)(0xe0a + 2 * ((e->seq + i) & 0xf))), &px, &py);
-        tri((int)rng_bits(2), px + x, py + y, si, 0xff0c);
+        tri((int)debris_shape(), px + x, py + y, si, 0xff0c);
     }
 }
 

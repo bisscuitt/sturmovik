@@ -900,24 +900,25 @@ static void batch_begin(void)
     g_batch_ptr = 0;
 }
 
-static void batch_flush(bool sort)
+void render_sort_merge(drec **batch, int n, drec **head, bool sort)
 {
-    int n = g_nbatch;
     if (n <= 0) return;
     /* drawlist_sort c5f0 */
     if (sort)
         for (int i = 0; i < n - 1; i++)
-            if (cmp(g_batch[i], g_batch[i + 1]) > 0) { qsort_ptrs(g_batch, g_batch + n - 1); break; }
+            if (cmp(batch[i], batch[i + 1]) > 0) { qsort_ptrs(batch, batch + n - 1); break; }
     /* drawlist_merge 3c5e */
-    drec **link = &g_head;
+    drec **link = head;
     for (int i = 0; i < n; i++) {
-        drec *e = g_batch[i];
+        drec *e = batch[i];
         while (*link && cmp(e, *link) > 0) link = &(*link)->next;
         e->next = *link;
         *link = e;
         link = &e->next;
     }
 }
+
+static void batch_flush(bool sort) { render_sort_merge(g_batch, g_nbatch, &g_head, sort); }
 
 static drec *rec_new(robj *o, robj *parent)
 {
@@ -938,6 +939,7 @@ static void rec_push(drec *r)
 }
 
 void (*g_render_drawn)(const robj *o);
+uint8_t *g_render_snapshot;
 
 /* cull_object_list 6cf6(parent, stride, start, list) */
 static void cull_list(robj *parent, robj *o, int stride, int start)
@@ -1029,7 +1031,7 @@ void render_animate(uint32_t clock, int detail)
 /* Pre-draw hooks (model header +2/+4, far, called by draw_object c6fa before the image check)
  * switch draw-tree nodes between 0x03 (list) and 0x01 (empty leaf). The 38bf ones are here; the
  * 1068 ones (flare 95de, smoke 9c17, ...) are gameplay hooks (g_render_hooks.predraw). */
-static void predraw_hook(const drec *r)
+void render_predraw(const drec *r)
 {
     const msub *m = r->model;
     uint16_t off = exe_u16(m->hdr + 2), seg = exe_u16(m->hdr + 4);
@@ -1194,9 +1196,13 @@ nbr_done:
                     (r->obj->flags & OBJ_STATIC) ? 0 : r->obj->yaw,
                     r->model == &r->mdl->sub[1], r->vx, r->vy, r->vz, r->n, r->clip, (int16_t)g_e[r->obj->desc / 2],
                     (int16_t)g_f[r->obj->desc / 2], r->obj->desc);
-        predraw_hook(r);
+        render_predraw(r);
         if (g_render_hooks.predraw) g_render_hooks.predraw(r->obj);
         rdraw_object(r);
+    }
+    if (g_render_snapshot) { /* modern compositing: the 3D picture before the 2D post hook */
+        memcpy(g_render_snapshot, fb->pixels, sizeof fb->pixels);
+        g_render_snapshot = NULL;
     }
     if (g_render_hooks.post) g_render_hooks.post(g_head); /* 1ec0:437b: DS:0114 -> 1068:2d2f */
     /* the draw list becomes the cache; the objects keep flag 8 (the context's +0x10 is 0) */

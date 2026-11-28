@@ -66,6 +66,16 @@ void render_project_plain(int32_t x, int32_t y, int32_t z, int *sx, int *sy);
 /* draw_object 1ec0:c6fa (r->img: the record's image, replaced/freed as the original does) */
 void rdraw_object(drec *r);
 
+/* render_view's batch sort + merge (drawlist_sort c5f0 / drawlist_merge 3c5e), shared with the
+ * modern pass; and the model pre-draw hooks of seg 38bf (render_predraw) */
+void render_sort_merge(drec **batch, int n, drec **head, bool sort);
+void render_predraw(const drec *r);
+
+/* modern pass (render_hd.c): while g_render_hd is set, render_project / render_cur_rec answer
+ * for the hi-res view so the gameplay draw callbacks (explosions) draw into it */
+void rhd_project(int32_t x, int32_t y, int32_t z, int *sx, int *sy);
+const drec *rhd_cur_rec(void);
+
 /* matrix helpers (Q14, row-major) */
 void rmat_from_angles(int16_t m[9], int yaw, int pitch, int roll); /* 453a */
 void rmat_mul3(const int16_t t[9], int16_t m[9]);                  /* adbe: m = t*m */

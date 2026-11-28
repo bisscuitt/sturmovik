@@ -42,4 +42,16 @@ uint64_t plat_ticks_ms(void);
 void plat_delay(uint32_t ms);
 int plat_screenshot(const framebuffer *fb, const char *png_or_ppm_path);
 
+/* Modern display (modern.c): an indexed canvas of any size w x h, shown like the original screen
+ * with pixels 1.2 times as tall as wide, letterboxed into the window */
+void plat_present_canvas(const uint8_t *px, int w, int h, const uint8_t *palette);
+int plat_screenshot_canvas(const uint8_t *px, int w, int h, const uint8_t *palette, const char *path);
+/* window size and mode for the next plat_init (0 = the default 960x720) */
+void plat_set_window(int w, int h, bool fullscreen);
+/* the window's drawable size in pixels (0 x 0 headless) */
+void plat_window_size(int *w, int *h);
+bool plat_is_headless(void);
+int plat_refresh_hz(void);   /* the display's refresh rate (60 if unknown) */
+uint64_t plat_ticks_ns(void);
+
 #endif

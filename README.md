@@ -98,4 +98,17 @@ Take-off: `5` for full power, wait for speed, tap Down twice to rotate, `g` to r
 | Back / Start | Esc / Enter | menu bar / pause |
 | Left stick click | | flare |
 
+**Modern display (optional).** By default the game looks exactly like the original: 320×200 at 4:3. These options change only what you see, never how the game plays: the flight model, AI, weapons and random numbers run exactly as without them.
+| Option | What it does |
+|---|---|
+| `--res N` | draws the 3D world at N × 320×200 (1..8) with sub-pixel-precise projection; cockpit, HUD, menus and text stay original pixels, scaled up |
+| `--aspect A` | `4:3` (original), `16:9`, `16:10`, `21:9`, any `W:H`, or `window` (follow the window's shape). Wider shows more to the sides (the vertical field of view is kept); the cockpit and HUD stay centred, the panel's sides get a plain fill. The front-end screens stay 4:3, letterboxed |
+| `--view-dist M` | multiplies every object's draw and detail (LOD) distance by M (1..8); every object is checked every frame, so far objects do not pop in late |
+| `--interp` / `--no-interp` | shows frames between simulation steps at the display's refresh rate (camera and objects interpolated; the simulation keeps the original's 256 Hz clock and ≥ 6-tick steps; adds one step, ~23 ms, of display delay) |
+| `--modern` | preset: `--res 4 --aspect window --view-dist 2 --interp` |
+| `--classic` | everything original, ignoring the settings file |
+| `--window WxH`, `--fullscreen` | window size / fullscreen |
+
+**F11** in flight switches between the modern and the original display. The same settings can be kept in `$XDG_CONFIG_HOME/sturmovik/modern.cfg` (default `~/.config/sturmovik/modern.cfg`), one `key = value` per line: `modern = 1` (the preset), `res`, `aspect`, `view_dist`, `interp`, `window` (e.g. `1600x900`), `fullscreen`; command-line options override it. The file is read only when playing, never by headless/scripted runs, which use only the options given on their command line. `--view` (the world viewer) takes the same options. Headless screenshots with modern options are the composited hi-res frame (e.g. 1278×600 for `--res 3 --aspect 16:9`).
+
 A flight stick works too: axes 0/1 are the stick, a throttle lever (axis 2, or 3 with a twist rudder) sets the throttle, and the buttons are fire, next target, gear, brakes, weapon −/+, airbrake, waypoint. With several controllers connected, pick one with `SU25_PAD=<part of its name>`.

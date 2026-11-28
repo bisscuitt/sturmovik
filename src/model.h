@@ -26,6 +26,8 @@ typedef struct {
     bool wide;               /* PNT h0 byte k & 8: 32-bit compiled transform */
     int e069;                /* largest k <= 14 with 2^k <= max |coord| (-1 if all 0) */
     int8_t (*dig)[3][16];    /* per vertex, per axis CSD digits (codegen_to_csd + optimize) */
+    float (*hv)[3];          /* modern pass: model-space vertices as the transform computes them
+                              * (render_hd.c, made on first use) */
 } msub;
 
 typedef struct {

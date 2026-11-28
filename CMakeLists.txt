@@ -31,6 +31,8 @@ add_executable(sturmovik
     src/raster.c
     src/render.c
     src/render_obj.c
+    src/render_hd.c
+    src/modern.c
     src/view.c
     src/overlay.c
     src/missiontool.c
