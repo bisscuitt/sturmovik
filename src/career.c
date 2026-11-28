@@ -144,11 +144,11 @@ void pilot_switch_slot(int slot)
 
 void career_defaults(void)
 {
-    /* config_init 3857:0302 without a cfg: autodetect (we pick MCGA, keyboard, no sound) */
+    /* config_init 3857:0302 without a cfg: autodetect (we pick MCGA, keyboard, AdLib) */
     g_career.video = 4;
     g_career.control = 2;
     g_career.sound_flags = 0xff;
-    g_career.sound_device = 0xff;
+    g_career.sound_device = 2; /* AdLib (DS:d972: pc 1, adlib 2) */
     g_career.detail = 2;
     g_career.cockpit_speed = 1;
     g_career.flicker = 1;
