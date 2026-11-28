@@ -27,6 +27,7 @@ typedef struct {
     char title[48];    /* 0x87 */
     int nwaypoints;    /* DS:e3d5 */
     waypoint wp[MAX_WAYPOINTS]; /* DS:e3d7 (+ names DS:e407) */
+    uint8_t wp_landing[MAX_WAYPOINTS];
     int32_t start_x, start_z, start_heading; /* player start (type 0x00) */
     const char *place[16]; /* names for template code 5 nn (slot nn) */
     char briefing[0x578];

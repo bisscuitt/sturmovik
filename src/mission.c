@@ -165,6 +165,7 @@ bool mission_load(const char *file, int year, int variant, const char *place_ove
         return false;
     }
     int32_t prev[3] = {0}, slot_pos[16][3] = {{0}};
+    int prev_type = -1;
     for (;;) {
         unsigned op = u8(&r);
         if (op == 0xff || r.bad) break;
@@ -251,18 +252,31 @@ bool mission_load(const char *file, int year, int variant, const char *place_ove
         default: break;
         }
         memcpy(prev, pos, sizeof prev);
+        if (op != 0x28 && op != 0x43) prev_type = (int)op;
         if (op == 0x00) m->start_x = pos[0], m->start_z = pos[2];
         if (slot >= 0 && slot < 16) {
             memcpy(slot_pos[slot], pos, sizeof pos);
             if (!place_override && pname) m->place[slot] = pname;
         }
         if (op == 0x28 && m->nwaypoints < MAX_WAYPOINTS) {
+            m->wp_landing[m->nwaypoints] = prev_type == 0x01;
             waypoint *w = &m->wp[m->nwaypoints++];
             w->x = pos[0], w->z = pos[2];
             memcpy(w->name, text, sizeof w->name - 1);
             w->name[sizeof w->name - 1] = 0;
         }
     }
+    /* the landing waypoint (attached to the type 0x01 landing point) is listed last on the map
+     * legend (verified for RECON: TAKEOFF, FACTORY, LANDING) */
+    for (int i = 0; i + 1 < m->nwaypoints; i++)
+        if (m->wp_landing[i]) {
+            waypoint w = m->wp[i];
+            memmove(&m->wp[i], &m->wp[i + 1], sizeof(waypoint) * (size_t)(m->nwaypoints - 1 - i));
+            memmove(&m->wp_landing[i], &m->wp_landing[i + 1], (size_t)(m->nwaypoints - 1 - i));
+            m->wp[m->nwaypoints - 1] = w;
+            m->wp_landing[m->nwaypoints - 1] = 1;
+            break;
+        }
     /* trailer: { u8 0, u16 len, blob } */
     int count = 0;
     while (r.p < n) {
