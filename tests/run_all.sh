@@ -43,6 +43,7 @@ SUITES=(
 "pad           |      |tests/pad/run.sh"
 "strike        |      |tests/weapons/strike.sh"
 "ai-fly        |      |tests/ai/run.sh fly"
+"modern        |      |tests/modern/run.sh"
 "fm            | emu  |tests/fm/run.sh"
 "collide       | emu  |tests/collide/run.sh"
 "sound         | emu  |tests/sound/compare.sh"
