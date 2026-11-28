@@ -95,10 +95,13 @@ typedef struct {
     int faces_drawn;
 } rstats;
 
-/* Detail level (menu LOW/MEDIUM/HIGH = 0/1/2, DS:e666): cull distances via desc_init_lod 5aa7
- * with DS:06ef = 0x7f/0xff, and below HIGH the 38 built-in descriptors (3bed:0122) lose their
- * near LOD (38bf:05a0). Call before rworld_build. */
-void render_set_detail(int detail);
+/* Detail level (menu LOW/MEDIUM/HIGH = 0/1/2, DS:e666), see render.c "detail":
+ * render_detail_startup once with the configured level (the config's set_detail_level and the
+ * models' loading), render_set_detail at mission start (after rworld_build: the grid's neighbour
+ * lists use the distances from before) and for an in-flight change (set_detail_level +
+ * apply_detail_level on the world's objects; nothing is rebuilt) */
+void render_detail_startup(int detail);
+void render_set_detail(rworld *w, int detail);
 /* descriptor cull distance (+0xe) and near-LOD distance (+0x10) after detail scaling */
 uint16_t render_cull_dist(uint16_t desc);
 uint16_t render_lod_dist(uint16_t desc);
@@ -111,6 +114,8 @@ void render_add_sky_objects(rworld *w, int tod, int detail, robj **stars, robj *
 /* game_main 1068:1259..1296 before each render: SPHERES snaps to the camera on its 1024-unit
  * grid (38bf:0516), STARS takes the camera position (38bf:049d) */
 void render_follow_camera(robj *stars, robj *spheres, const rcamera *c);
+/* apply_time_of_day 1068:ac81 again (after every in-flight menu choice, 2d62:0b02) */
+void render_sky_objects_update(robj *stars, robj *spheres, int tod, int detail);
 
 /* called for every object queued for drawing (the original wakes its AI brain there:
  * 1ec0:42ff / 6dfc -> ai_wake_object 1068:454a); NULL = none */

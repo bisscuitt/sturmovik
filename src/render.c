@@ -307,33 +307,117 @@ void render_look_angles(int yaw, int pitch, int roll, int ly, int lp, int *oy, i
 }
 
 /* ------------------------------------------------------------------ detail */
-static uint16_t g_cull[0x10000 / 2], g_lod[0x10000 / 2];
+/* Descriptor cull/LOD distances (+0xe/+0x10) and their templates (+0x46/+0x48) change at run
+ * time, so they are kept here for every descriptor, starting from the EXE's values:
+ *   desc_init_lod 5aa7: +0xe/+0x10 = template, +0xe = +0xe * k / 255 (k = DS:06ef), floored at
+ *     min(template, max(8, hi16(radius << 3))), +0x10 = min(+0x10, +0xe)
+ *   38bf:05a0(p) (set_detail_level, p = level > 1): when p differs from DS:34ce, the 38 built-in
+ *     descriptors 3bed:0122 lose (p 0) or get back (p 1) their near-LOD template, then
+ *     desc_init_lod
+ *   model_load 4cfb (all built-ins once, after the config): template = current, desc_init_lod
+ *   apply_detail_level 1068:ad02: k = 0xff at HIGH, else 0x7f, desc_init_lod for every object
+ * The quirks follow: a game started at MEDIUM keeps its near LODs (the config zeroes the
+ * templates before model_load copies them back), switching to MEDIUM in flight loses them. */
+static uint16_t g_e[0x10000 / 2], g_f[0x10000 / 2], g_te[0x10000 / 2], g_tf[0x10000 / 2];
+static uint16_t g_saved[38];   /* 3bed:00d6 */
+static int g_tplstate;         /* DS:34ce */
+static uint8_t g_k;            /* DS:06ef */
 static bool g_detail_set;
 
-void render_set_detail(int detail)
+#define BUILTIN_TABLE 0x2bed0u /* 3bed:0000, 0-terminated */
+#define NEARLOD_TABLE (BUILTIN_TABLE + 0x122u)
+
+static void desc_init_lod(uint16_t d)
 {
-    int k = detail >= 2 ? 0xff : 0x7f;
-    for (uint32_t d = 0; d < 0x10000; d += 2) {
-        g_cull[d / 2] = exe_u16(D((uint16_t)d) + 0xe);
-        g_lod[d / 2] = exe_u16(D((uint16_t)d) + 0x10);
+    int i = d / 2;
+    g_e[i] = g_te[i];
+    g_f[i] = g_tf[i];
+    int16_t e = (int16_t)((int16_t)g_e[i] * (int32_t)g_k / 0xff); /* muldiv 2cc5:01b6 */
+    int16_t fl = (int16_t)((exe_u32(D(d) + 8) << 3) >> 16);
+    if (fl < 8) fl = 8;
+    if ((int16_t)g_te[i] < fl) fl = (int16_t)g_te[i];
+    if (e < fl) e = fl;
+    g_e[i] = (uint16_t)e;
+    if ((int16_t)g_f[i] > e) g_f[i] = (uint16_t)e;
+}
+
+static void detail_templates(int p) /* 38bf:05a0 */
+{
+    if (p == g_tplstate || g_tplstate == -1) return;
+    for (int j = 0; j < 38; j++) {
+        uint16_t d = exe_u16(NEARLOD_TABLE + 2u * (unsigned)j);
+        if (p == 1) {
+            g_tf[d / 2] = g_saved[j];
+        } else {
+            g_saved[j] = g_tf[d / 2];
+            g_tf[d / 2] = 0;
+        }
+        desc_init_lod(d);
     }
-    for (int i = 0; i < 106; i++) {
-        uint16_t d = exe_u16(0x2bed0u + 2u * (unsigned)i);
-        int e = (int16_t)g_cull[d / 2], f = (int16_t)g_lod[d / 2];
-        if (detail < 1)
-            for (int j = 0; j < 38; j++)
-                if (exe_u16(0x2bed0u + 0x122u + 2u * (unsigned)j) == d) f = 0;
-        /* desc_init_lod 5aa7 */
-        int fl = (int16_t)((exe_u32(D(d) + 8) << 3) >> 16);
-        if (fl < 8) fl = 8;
-        if (e < fl) fl = e;
-        int e2 = e * k / 255;
-        if (e2 < fl) e2 = fl;
-        if (f > e2) f = e2;
-        g_cull[d / 2] = (uint16_t)e2;
-        g_lod[d / 2] = (uint16_t)f;
+    g_tplstate = p;
+}
+
+static void detail_startup(int detail)
+{
+    for (uint32_t d = 0; d < 0x10000; d += 2) {
+        g_e[d / 2] = exe_u16(D((uint16_t)d) + 0xe);
+        g_f[d / 2] = exe_u16(D((uint16_t)d) + 0x10);
+        g_te[d / 2] = exe_u16(D((uint16_t)d) + 0x46);
+        g_tf[d / 2] = exe_u16(D((uint16_t)d) + 0x48);
+    }
+    g_tplstate = (int16_t)exe_u16(D(0x34ce));
+    g_k = exe_u8(D(0x06ef));
+    detail_templates(detail > 1); /* parse_config_and_args 3857:0302: set_detail_level */
+    for (int i = 0; i < 256; i++) { /* maybe_models_load_all 38bf:000a */
+        uint16_t d = exe_u16(BUILTIN_TABLE + 2u * (unsigned)i);
+        if (!d) break;
+        g_te[d / 2] = g_e[d / 2];
+        g_tf[d / 2] = g_f[d / 2];
+        desc_init_lod(d);
     }
     g_detail_set = true;
+}
+
+void render_detail_startup(int detail)
+{
+    if (!g_detail_set) detail_startup(detail);
+}
+
+static void each_object(robj *o, void (*fn)(robj *))
+{
+    for (; o; o = o->next) {
+        fn(o);
+        if (o->flags & OBJ_GROUP) each_object(o->child, fn);
+    }
+}
+
+static int g_detail_now;
+static void detail_flag(robj *o) /* maybe_set_object_detail_flag 2ea2:09d1 */
+{
+    uint16_t d = o->desc;
+    if (d == 0x9396 || d == 0x8f48 || d == 0x9d64 || d == 0x517c || d == 0xa6a6 || d == 0xa7b4) {
+        if (!g_detail_now) o->flags &= ~OBJ_ACTIVE;
+        else o->flags |= OBJ_ACTIVE;
+    }
+}
+static void detail_lod(robj *o) { desc_init_lod(o->desc); }
+
+static void world_each(rworld *w, void (*fn)(robj *)) /* world_foreach_object 57ed */
+{
+    each_object(w->global, fn);
+    for (int c = 0; c < w->gw * w->gh; c++) each_object(w->cell[c], fn);
+}
+
+void render_set_detail(rworld *w, int detail)
+{
+    render_detail_startup(detail);
+    /* set_detail_level 2ea2:0a1d */
+    g_detail_now = detail;
+    detail_templates(detail > 1);
+    if (w) world_each(w, detail_flag);
+    /* apply_detail_level 1068:ad02 -> 1ec0:5b39 */
+    g_k = detail > 1 ? 0xff : 0x7f;
+    if (w) world_each(w, detail_lod);
 }
 
 #define DESC_STARS 0x9e56
@@ -341,14 +425,26 @@ void render_set_detail(int detail)
 
 void render_add_sky_objects(rworld *w, int tod, int detail, robj **stars, robj **spheres)
 {
-    if (!g_detail_set) render_set_detail(detail);
+    render_detail_startup(detail);
     *stars = rworld_add(w, DESC_STARS, 0, 0, 0, 0, true);
     (*stars)->flags = 0x201 | 0x8000; /* + the global-list marker */
     if (!((tod == 1 || tod == 2) && detail > 1)) (*stars)->flags &= ~OBJ_ACTIVE;
     *spheres = rworld_add(w, DESC_SPHERES, 0, 0, 0, 0, true);
     (*spheres)->flags |= 0x200; /* mission_init reuses STARS' template, flags 0x201 */
     if (detail < 1) (*spheres)->flags &= ~OBJ_ACTIVE;
-    g_cull[DESC_SPHERES / 2] = 9; /* 38bf:04d0(0x9c4, ...): hi16(2500 << 8) */
+    g_e[DESC_SPHERES / 2] = 9; /* 38bf:04d0(0x9c4, ...): hi16(2500 << 8) */
+}
+
+void render_sky_objects_update(robj *stars, robj *spheres, int tod, int detail) /* 1068:ac81 */
+{
+    if (stars) {
+        if ((tod == 1 || tod == 2) && detail > 1) stars->flags |= OBJ_ACTIVE; /* 38bf:047e */
+        else stars->flags &= ~OBJ_ACTIVE;
+    }
+    if (spheres) {
+        if (detail >= 1) spheres->flags |= OBJ_ACTIVE; /* 1068:ad2a -> 38bf:057e */
+        else spheres->flags &= ~OBJ_ACTIVE;
+    }
 }
 
 void render_follow_camera(robj *stars, robj *spheres, const rcamera *c)
@@ -370,14 +466,14 @@ void render_follow_camera(robj *stars, robj *spheres, const rcamera *c)
 
 uint16_t render_cull_dist(uint16_t d)
 {
-    if (!g_detail_set) render_set_detail(2);
-    return g_cull[d / 2];
+    render_detail_startup(2);
+    return g_e[d / 2];
 }
 
 uint16_t render_lod_dist(uint16_t d)
 {
-    if (!g_detail_set) render_set_detail(2);
-    return g_lod[d / 2];
+    render_detail_startup(2);
+    return g_f[d / 2];
 }
 
 /* ------------------------------------------------------------------ world grid */
@@ -522,8 +618,8 @@ void rworld_group_end(rworld *w, robj *g)
     put32(a + 0x38, (uint32_t)(maxy - g->y));
     put32(a + 0x3c, (uint32_t)(minz - g->z));
     put32(a + 0x40, (uint32_t)(maxz - g->z));
-    g_cull[d / 2] = cull;
-    g_lod[d / 2] = 0;
+    g_e[d / 2] = g_te[d / 2] = cull;
+    g_f[d / 2] = g_tf[d / 2] = 0;
 }
 
 void rworld_build(rworld *w)
@@ -994,10 +1090,11 @@ nbr_done:
                 g_r.noyaw[2], g_r.noyaw[3], g_r.noyaw[4], g_r.noyaw[5], g_r.noyaw[6], g_r.noyaw[7], g_r.noyaw[8]);
     for (drec *r = g_head; r; r = r->next, n++) {
         if (dbg)
-            fprintf(stderr, "obj %-8s rel %7d %6d %7d yaw %4d lod %d view %6d %6d %6d n%2d clip %x\n", r->mdl->name,
+            fprintf(stderr, "obj %-8s rel %7d %6d %7d yaw %4d lod %d view %6d %6d %6d n%2d clip %x e %d f %d desc %04x\n", r->mdl->name,
                     (r->obj->x - cam->x) >> 8, (r->obj->y - cam->y) >> 8, (r->obj->z - cam->z) >> 8,
                     (r->obj->flags & OBJ_STATIC) ? 0 : r->obj->yaw,
-                    r->model == &r->mdl->sub[1], r->vx, r->vy, r->vz, r->n, r->clip);
+                    r->model == &r->mdl->sub[1], r->vx, r->vy, r->vz, r->n, r->clip, (int16_t)g_e[r->obj->desc / 2],
+                    (int16_t)g_f[r->obj->desc / 2], r->obj->desc);
         predraw_hook(r);
         if (g_render_hooks.predraw) g_render_hooks.predraw(r->obj);
         rdraw_object(r);

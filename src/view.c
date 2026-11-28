@@ -265,7 +265,7 @@ int view_main(int argc, char **argv)
     wscene sc;
     wscene_build(&sc, &wf, have_m ? &mf : NULL, variant, 0, year - 1991, seed);
 
-    render_set_detail(detail);
+    render_detail_startup(detail);
     rworld w;
     rworld_init(&w, 0x43080, 0x43080);
     w.sky = k_sky[tod];
@@ -295,6 +295,7 @@ int view_main(int argc, char **argv)
         rworld_add(&w, o->desc, o->x << 8, y, o->z << 8, o->heading, o->global);
     }
     rworld_build(&w);
+    render_set_detail(&w, detail);
 
     static fm_t fmst;
     fly_ev *fev = NULL;

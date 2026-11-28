@@ -311,10 +311,13 @@ static void write_shot(game_t *g, const char *path);
 static int wait_key(game_t *g)
 {
     if (g_game_opts.script) {
-        /* headless: the pause lasts until the next scripted key (frames keep counting) */
-        for (;;) {
-            g->frame++;
-            poll_input(g);
+        /* headless: the pause lasts until the next scripted key (frames keep counting); keys
+         * already queued for this frame come first, as they would from the keyboard buffer */
+        for (bool first = true;; first = false) {
+            if (!first) {
+                g->frame++;
+                poll_input(g);
+            }
             int k = next_key();
             while (k < 0) { /* a shot while waiting (menu, pause): the frame as it is */
                 write_shot(g, g_ev[-1 - k].arg);
@@ -345,7 +348,7 @@ static int wait_key(game_t *g)
 static void world_build(game_t *g)
 {
     rworld *w = &g->world;
-    render_set_detail(g_career.detail);
+    render_detail_startup(g_career.detail); /* the config / model loading, once */
     rworld_init(w, 0x43080, 0x43080);
     rworld_set_stride(w, 8); /* alloc_render_context 1068:154e: stride 8, cache 50 */
     g->tod = g_career.weather % 5;
@@ -389,6 +392,8 @@ static void world_build(game_t *g)
         if (grp[k]) rworld_group_end(w, grp[k]);
     free(grp);
     rworld_build(w);
+    /* game_main 1068:0325/032d: set_detail_level + apply_detail_level after the world is built */
+    render_set_detail(w, g_career.detail);
     weapons_world_built(g);
 }
 
@@ -398,32 +403,6 @@ static void world_free(game_t *g)
     free(g->objmap);
     g->objmap = NULL;
     g->nobjmap = 0;
-}
-
-/* new detail level: cull distances are set per descriptor before the grid is built, so build
- * the renderer's world again and carry the moving objects over */
-static void world_rebuild(game_t *g)
-{
-    /* every object is added in the same order, so carry the state over by index (moving
-     * objects, wrecks, projectiles, explosions...); STARS/SPHERES/groups are made anew */
-    int n = g->world.npool;
-    robj *save = malloc(sizeof *save * (size_t)(n ? n : 1));
-    memcpy(save, g->world.pool, sizeof *save * (size_t)n);
-    bool subj_seat = g->subject == g->seat;
-    world_free(g);
-    world_build(g);
-    int m = g->world.npool;
-    for (int i = 0; i < n && i < m; i++) {
-        robj *o = &g->world.pool[i];
-        if (o == g->stars || o == g->spheres || (o->flags & OBJ_GROUP)) continue;
-        o->desc = save[i].desc;
-        o->flags = save[i].flags & ~(OBJ_QUEUED | OBJ_SKIPONCE | OBJ_PARTIAL);
-        o->x = save[i].x, o->y = save[i].y, o->z = save[i].z;
-        o->yaw = save[i].yaw, o->pitch = save[i].pitch, o->roll = save[i].roll;
-    }
-    free(save);
-    g->subject = subj_seat ? g->seat : g->player;
-    ai_rebind(g->objmap, &g->world);
 }
 
 /* ------------------------------------------------------------------ player */
@@ -1015,7 +994,10 @@ static bool handle_key(game_t *g, int k)
             g_quit = true;
             return false;
         }
-        if (g_career.detail != detail) world_rebuild(g); /* set_detail_level + apply_detail_level */
+        /* set_detail_level + apply_detail_level: descriptors and object flags, the grid stays */
+        if (g_career.detail != detail) render_set_detail(&g->world, g_career.detail);
+        /* 2d62:0b02 after any choice: maybe_init_mission_stats, apply_time_of_day */
+        render_sky_objects_update(g->stars, g->spheres, g->tod, g_career.detail);
         game_clock_resync();
         cockpit_reset(g);
         hud_look_reset(); /* 1068:04e7 */
