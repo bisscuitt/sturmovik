@@ -127,6 +127,13 @@ typedef struct {
 } render_hooks;
 extern render_hooks g_render_hooks;
 
+/* update_look_marker 1ec0:b2f0: screen position of the nose with the view turned by the look
+ * angles (DS:d967/d96d), using the last render_view's projection; leaves the camera matrix as
+ * the original does */
+void render_look_marker(int yaw, int pitch, int *sx, int *sy);
+/* maybe_rotate_vector_angles 1ec0:b174: camera angles with the look offsets applied */
+void render_look_angles(int yaw, int pitch, int roll, int look_yaw, int look_pitch, int *oy, int *op, int *oroll);
+
 /* render_view: horizon + all visible objects into fb (palette indices). */
 void render_view(framebuffer *fb, rworld *w, const rcamera *cam, rstats *st);
 

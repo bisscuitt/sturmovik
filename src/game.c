@@ -726,15 +726,12 @@ static void make_camera(game_t *g)
         break;
     }
     /* maybe_rotate_vector_angles 1ec0:b174: look offsets */
-    if (!g->look_yaw && !g->look_pitch) { /* passed through unchanged, not normalised */
-        c->yaw = (int16_t)yaw;
-        c->pitch = (int16_t)pitch;
-        c->roll = (int16_t)roll;
-    } else {
-        c->yaw = fx_angle_norm(yaw + g->look_yaw);
-        c->pitch = fx_angle_norm(pitch + g->look_pitch);
-        c->roll = roll;
-    }
+    /* maybe_rotate_vector_angles 1ec0:b174 (without a look offset the angles pass unchanged) */
+    int oy, op, orl;
+    render_look_angles((int16_t)yaw, (int16_t)pitch, (int16_t)roll, g->look_yaw, g->look_pitch, &oy, &op, &orl);
+    c->yaw = (int16_t)oy;
+    c->pitch = (int16_t)op;
+    c->roll = (int16_t)orl;
     c->zoom = g->zoom + g->zoom_bias;
     c->vx = g->viewport[0];
     c->vy = g->viewport[1];
@@ -757,6 +754,7 @@ static void look(game_t *g, int16_t *v, int d, int lim_lo, int lim_hi, int clamp
     /* angle_add then, in the cockpit, keep the view out of the band lim_lo..lim_hi */
     *v = (int16_t)fx_angle_norm(*v + d);
     if (g->cockpit_hud && *v > lim_lo && *v < lim_hi) *v = (int16_t)clamp;
+    hud_look_reset(); /* -> 1068:04e7: DS:e6e5 = 1 */
 }
 
 /* ---- ejection: eject 1068:e091 / eject_update 1068:e1b2 ---- */
@@ -985,6 +983,7 @@ static bool handle_key(game_t *g, int k)
     case 0x08: /* Backspace: panel */
         if (g->ejected) return true;
         g->panel_on = !g->panel_on;
+        hud_look_reset(); /* 1068:086e -> 04e7: DS:e6e5 = 1 */
         return true;
     case 0x0d: case 'a': /* next target */
         if (!g->ejected) g->target_cycle_req = true, g->target_cycle_alt = false;
@@ -1061,17 +1060,18 @@ static bool handle_key(game_t *g, int k)
     case 'C': eject(g); return true;
     case ',': if (g->rwr_range < 9) g->rwr_range++; return true;
     case '.': if (g->rwr_range > 0) g->rwr_range--; return true;
-    case '+': case '=': case 0x4e00: zoom_in(g); return true;
-    case '-': case '_': case 0x4a00: zoom_out(g); return true;
+    case '+': case '=': case 0x4e00: zoom_in(g); hud_look_reset(); return true;  /* -> 1068:04e7 */
+    case '-': case '_': case 0x4a00: zoom_out(g); hud_look_reset(); return true;
     case '/': case 0x4c00: /* recentre the stick (keypad 5) */
         if (g->control == CTRL_JOYSTICK) {
             g->look_pitch = g->look_yaw = 0;
+            hud_look_reset(); /* 1068:0a39 */
             return true;
         }
         if (g->stick_x == 0) g->stick_y = 0;
         g->stick_x = 0;
         return true;
-    case 0x4c01: g->look_pitch = g->look_yaw = 0; return true;
+    case 0x4c01: g->look_pitch = g->look_yaw = 0; hud_look_reset(); return true; /* 1068:0a39 */
     case KEY_F12: help_show(g); return true; /* key help overlay (port addition) */
     case 0x3b00: set_view_mode(g, VIEW_COCKPIT); return true;
     case 0x3c00: set_view_mode(g, VIEW_REVERSE); return true;

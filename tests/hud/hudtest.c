@@ -108,3 +108,11 @@ int main(int argc, char **argv)
     fclose(f);
     return 0;
 }
+
+/* the HUD's look marker projects through the renderer (src/render.c), which this test does not
+ * link; the captures have no look offset, so hud.c never calls it */
+void render_look_marker(int yaw, int pitch, int *sx, int *sy)
+{
+    (void)yaw, (void)pitch;
+    *sx = *sy = 10000;
+}

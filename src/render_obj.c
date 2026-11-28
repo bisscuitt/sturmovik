@@ -707,6 +707,14 @@ void render_project(int32_t x, int32_t y, int32_t z, int *sx, int *sy) /* world_
     *sy = t.sy;
 }
 
+void render_project_plain(int32_t x, int32_t y, int32_t z, int *sx, int *sy) /* 834b -> 8362 */
+{
+    bool lp = g_r.long_proj;
+    g_r.long_proj = false;
+    render_project(x, y, z, sx, sy);
+    g_r.long_proj = lp;
+}
+
 const drec *render_cur_rec(void) { return g_rec; }
 
 static void dispatch(int fi)

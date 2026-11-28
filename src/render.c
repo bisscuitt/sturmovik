@@ -8,6 +8,7 @@
 
 #include "exe.h"
 #include "fixmath.h"
+#include "geom.h"
 
 rstate g_r;
 
@@ -68,13 +69,12 @@ static int negang(int a)
     return a;
 }
 
-/* camera_matrices aff7 + camera_build_matrix 6e18 */
-static void camera_build(int yaw, int pitch, int roll)
+/* camera_matrices aff7(roll, pitch, yaw, noyaw, full): world->camera, unscaled */
+static void camera_matrices(int yaw, int pitch, int roll, int16_t *F, int16_t *N)
 {
     int ny = negang(yaw), np = negang(pitch), nr = negang(roll);
     int cy = fx_cos(ny), sy = fx_sin(ny), cp = fx_cos(np), sp = fx_sin(np), cr = fx_cos(nr), sr = fx_sin(nr);
     int t1 = m14(sp, cr), t2 = m14(sp, sr);
-    int16_t *F = g_r.full, *N = g_r.noyaw;
     F[0] = (int16_t)(((int32_t)t2 * sy + (int32_t)cy * cr) >> 14);
     F[1] = m14(cp, sr);
     F[2] = (int16_t)(((int32_t)t2 * cy - (int32_t)sy * cr) >> 14);
@@ -87,6 +87,13 @@ static void camera_build(int yaw, int pitch, int roll)
     N[0] = (int16_t)cr; N[1] = m14(cp, sr); N[2] = (int16_t)t2;
     N[3] = (int16_t)-sr; N[4] = m14(cp, cr); N[5] = (int16_t)t1;
     N[6] = 0; N[7] = (int16_t)-sp; N[8] = (int16_t)cp;
+}
+
+/* camera_build_matrix 6e18 */
+static void camera_build(int yaw, int pitch, int roll)
+{
+    int16_t *F = g_r.full, *N = g_r.noyaw;
+    camera_matrices(yaw, pitch, roll, F, N);
     for (int i = 0; i < 3; i++)
         for (int j = 0; j < 3; j++) g_r.inv[i * 3 + j] = F[j * 3 + i];
     /* DS:0699 set: scale row 1 (y) by 20/23 */
@@ -245,6 +252,58 @@ static void rhorizon(uint8_t sky, uint8_t ground)
     h.aspect_x = ASPECT_0690;
     h.aspect_y = ASPECT_0694;
     rs_draw_horizon(&g_r.rs, &h);
+}
+
+/* update_look_marker 1ec0:b2f0: the camera matrix is rebuilt for (look yaw, look pitch, 0)
+ * (camera_build_matrix 6e18, left in DS:de66 as in the original), the nose (0, 0, 30000) goes
+ * through it (af51) and world_to_screen 591f projects it with the last view's settings. */
+void render_look_marker(int yaw, int pitch, int *sx, int *sy)
+{
+    if (!yaw && !pitch) {
+        *sx = g_r.cx;
+        *sy = g_r.cy;
+        return;
+    }
+    g_r.yaw = yaw, g_r.pitch = pitch, g_r.roll = 0;
+    camera_build(yaw, pitch, 0);
+    int32_t v[3] = {0, 0, 30000 << 16};
+    geom_mat_mul_long(g_r.full, v);
+    if ((int16_t)(v[2] >> 16) < 0 || v[2] == 0) {
+        *sx = *sy = 10000;
+        return;
+    }
+    render_project_plain(v[0], v[1], v[2], sx, sy);
+}
+
+/* maybe_rotate_vector_angles 1ec0:b174: the camera angles turned by the look offsets: the
+ * forward (0,0,1000) and right (1000,0,0) vectors through the look matrix then the camera
+ * matrix, back to yaw / pitch / roll with atan2_angle */
+void render_look_angles(int yaw, int pitch, int roll, int ly, int lp, int *oy, int *op, int *orl)
+{
+    if (!ly && !lp) {
+        *oy = yaw, *op = pitch, *orl = roll;
+        return;
+    }
+    if ((int16_t)ly < 0) ly = (int16_t)(ly + 0xb40);
+    if ((int16_t)lp < 0) lp = (int16_t)(lp + 0xb40);
+    int32_t f[3] = {0, 0, 1000 << 16}, r[3] = {1000 << 16, 0, 0};
+    int16_t m[9], n[9];
+    rmat_from_angles(m, ly, lp, 0);
+    geom_mat_mul_long(m, f);
+    geom_mat_mul_long(m, r);
+    rmat_from_angles(m, yaw, pitch, roll);
+    geom_mat_mul_long(m, f);
+    geom_mat_mul_long(m, r);
+    int16_t Y = (int16_t)geom_atan2((int16_t)((uint32_t)f[2] >> 16), (int16_t)((uint32_t)-f[0] >> 16), 0, 0);
+    camera_matrices(Y, 0, 0, m, n);
+    int32_t v[3] = {f[0], f[1], f[2]};
+    geom_mat_mul_long(m, v);
+    int16_t P = (int16_t)geom_atan2((int16_t)((uint32_t)v[2] >> 16), (int16_t)((uint32_t)v[1] >> 16), 0, 0);
+    camera_matrices(Y, P, 0, m, n);
+    int32_t w[3] = {r[0], r[1], r[2]};
+    geom_mat_mul_long(m, w);
+    int16_t Rl = (int16_t)geom_atan2((int16_t)((uint32_t)w[0] >> 16), (int16_t)-(int16_t)((uint32_t)w[1] >> 16), 0, 0);
+    *oy = Y, *op = P, *orl = Rl;
 }
 
 /* ------------------------------------------------------------------ detail */
