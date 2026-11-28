@@ -42,7 +42,7 @@ fi
 rm -f "$OUT/t.cfg"
 log=$(SU_WPN_TRACE=1 "$BIN" --data "$ROOT/su25" --screen frontend --headless --cfg "$OUT/t.cfg" --picks "$P" \
     --keys "$KEYS" --flight "$OUT/strike_at6.txt" --shot "$OUT/strike_at6.ppm" 2>&1)
-if grep -q "launch def 1386 from 1 .* target 1451" <<<"$log" && grep -q "detonate def 1386 direct 1 obj 1451" <<<"$log"; then
+if grep -q "launch def 1386 from 1 .* target 1451" <<<"$log" && grep -qE "detonate def 1386 direct 1 obj [0-9]+ \(id 1451 " <<<"$log"; then
     echo "strike_at6 ok"
 else
     echo "strike_at6 FAIL: $(grep '^wpn' <<<"$log" | head -3)"; fail=1
