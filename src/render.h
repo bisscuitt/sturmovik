@@ -62,6 +62,10 @@ void render_set_detail(int detail);
 uint16_t render_cull_dist(uint16_t desc);
 uint16_t render_lod_dist(uint16_t desc);
 
+/* called for every object queued for drawing (the original wakes its AI brain there:
+ * 1ec0:42ff / 6dfc -> ai_wake_object 1068:454a); NULL = none */
+extern void (*g_render_drawn)(const robj *o);
+
 /* render_view: horizon + all visible objects into fb (palette indices). */
 void render_view(framebuffer *fb, rworld *w, const rcamera *cam, rstats *st);
 

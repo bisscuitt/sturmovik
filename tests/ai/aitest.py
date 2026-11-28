@@ -73,6 +73,31 @@ class Emu:
         u.hook_add(UC_HOOK_INTR, self._intr)
         self.trace = None
         u.hook_add(UC_HOOK_CODE, self._rand, begin=R(0x1ec0, 0x8f08), end=R(0x1ec0, 0x8f08))
+        u.hook_add(UC_HOOK_CODE, self._think, begin=R(0x1068, 0x472a), end=R(0x1068, 0x472a))
+        self.thinks = []
+        u.hook_add(UC_HOOK_CODE, self._ev, begin=R(0x1068, 0x50a1), end=R(0x1068, 0x50a1))
+        u.hook_add(UC_HOOK_CODE, self._wk, begin=R(0x1068, 0x50fa), end=R(0x1068, 0x50fa))
+        u.hook_add(UC_HOOK_CODE, self._spawn, begin=R(0x1068, 0x917b), end=R(0x1068, 0x917b))
+        self.respawn = False
+
+    def _spawn(self, u, addr, size, ud):
+        self.respawn = True
+        self.spawns = getattr(self, 'spawns', 0) + 1
+
+    def _ev(self, u, addr, size, ud):
+        o, = self.r(DSEG, 0xe37a, 'H')
+        self.thinks.append('%d:%x' % (self.objid(o), 0x100 | u.reg_read(UC_X86_REG_AX)))
+
+    def _wk(self, u, addr, size, ud):
+        o, = self.r(DSEG, 0xe37a, 'H')
+        self.thinks.append('%d:%x' % (self.objid(o), 0x10000 | u.reg_read(UC_X86_REG_AX)))
+        self.thinks.append('%d:%x' % (self.objid(o), 0x20000 | self.r(DSEG, 0xe372, 'H')[0]))
+        self.thinks.append('%d:%x' % (self.objid(o), 0x30000 | self.r(DSEG, 0xe347, 'H')[0]))
+        self.thinks.append('%d:%x' % (self.objid(o), 0x40000 | self.r(DSEG, 0xb462, 'H')[0]))
+
+    def _think(self, u, addr, size, ud):
+        o, = self.r(DSEG, 0xe37a, 'H')
+        self.thinks.append('%d:%x' % (self.objid(o), self.r(DSEG, 0xe384, 'B')[0]))
         tr = os.environ.get('AITRACE')
         if tr:
             a, b = [int(x, 16) for x in tr.split(',')]
@@ -315,10 +340,15 @@ class Scene:
         self.obj = [None] * (n + 1)
         self.brain = [None] * (n + 1)
         self.scripts = []
+        self.fixups = {}  # script index -> offsets of 0x15 leader words (ids; brain pointers in the emulator)
+
+    def cls_of(self, b):
+        return self.cls[b[2] | b[3] << 8]
 
     def make_script(self, ids):
         rnd = self.rnd
         b = bytearray()
+        fix = []
         for k in range(rnd.randint(1, 5)):
             d = rnd.choice([0, 1, 5, 30, 0xfffe, 0xffff])
             op = rnd.choice([0, 2, 3, 6, 8, 9, 0xa, 0xb, 0x15, 0x16, 0xee, 0xef, 0xf0, 0xf1, 0xf2, 0xfe, 0xff, 2, 2, 0xb])
@@ -329,12 +359,15 @@ class Scene:
             if op in (2, 3): b += c24() + c24() + c24()
             elif op == 6: b += c24() + c24() + c24() + c24() + c24() + c24()
             elif op == 0xb: b += c24() + c24()
-            elif op == 0x15: b += struct.pack('<Hhhh', rnd.choice(ids), *[rnd.randint(-300, 300) for _ in range(3)])
+            elif op == 0x15:
+                fix.append(len(b))
+                b += struct.pack('<Hhhh', rnd.choice(ids), *[rnd.randint(-300, 300) for _ in range(3)])
             elif op == 0xee: b += struct.pack('<H', rnd.randint(0, 4))
             elif op == 0xef: b += b'HELLO\0'
             elif op == 0xf0: b += struct.pack('<H', rnd.randint(0, 0x50))
         b += struct.pack('<HB', 0, 0xff)
         self.scripts.append(bytes(b))
+        self.fixups[len(self.scripts)] = fix
         return len(self.scripts)
 
     def build(self):
@@ -378,6 +411,7 @@ class Scene:
         b[5] = rnd.choice([0x10, 0x10, 0x10, 0x11, 0x12, 0x14, 0x50, 0x00, 0x16])
         if kind >= 4 and rnd.random() < 0.3: b[5] |= 0x20
         st = rnd.choice(list(range(0x17)) + [kind == 4 and 1 or 0] * 3)
+        if b[5] & 0x20: st = rnd.choice([0, 1, 1, 7])  # small brains (sites) never leave these states
         b[0xc] = st
         b[0xd] = rnd.choice([0, 0, 1, 2, 3])
         b[0x10] = rnd.choice([0, 0, 1, 0xff])
@@ -417,6 +451,8 @@ class Scene:
     # --- emulator side
     def brain_to_emu(self, b, st=None):
         e = bytearray(b)
+        nx = struct.unpack_from('<H', b, 6)[0]
+        struct.pack_into('<H', e, 6, off_of(nx) + 0x18 if nx else 0)
         o = struct.unpack_from('<H', b, 2)[0]
         struct.pack_into('<H', e, 2, off_of(o) if o else 0)
         t = struct.unpack_from('<H', b, 0x14)[0]
@@ -432,7 +468,11 @@ class Scene:
 
     def to_emu(self, E):
         for k, s in enumerate(self.scripts):
-            E.u.mem_write((SCRSEG + k * 0x20) * 16, s)
+            e = bytearray(s)
+            for at in self.fixups.get(k + 1, []):
+                i = struct.unpack_from('<H', e, at)[0]
+                struct.pack_into('<H', e, at, off_of(i) + 0x18)
+            E.u.mem_write((SCRSEG + k * 0x20) * 16, bytes(e))
         for i in range(1, self.n + 1):
             o = self.obj[i]
             off = off_of(i)
@@ -665,6 +705,154 @@ def run_think(L, E, n, rnd, verbose):
     return nbad
 
 
+def brain_eq(sc, cb, eb):
+    """C brain vs emulator brain under the id/offset mapping; returns a list of differing offsets"""
+    bad = []
+    n = 0x16 if cb[5] & 0x20 else 0x2b
+    def cw(o): return cb[o] | cb[o + 1] << 8
+    def ew(o): return eb[o] | eb[o + 1] << 8
+    skip = set()
+    for o, add in ((2, 0), (6, 0x18), (0x14, 0)):
+        c, e = cw(o), ew(o)
+        if not ((c == 0 and e == 0) or (c and e == off_of(c) + add)): bad.append(o)
+        skip |= {o, o + 1}
+    if n > 0x16:
+        c, e = cw(0x16), ew(0x16)
+        if not ((c == 0 and e == 0) or (c and e == SCRSEG + (c - 1) * 0x20)): bad.append(0x16)
+        skip |= {0x16, 0x17}
+        c, e = cw(0x20), ew(0x20)
+        if c != e and 0 < c <= sc.n and e in (off_of(c), off_of(c) + 0x18): skip |= {0x20, 0x21}
+    for o in range(n):
+        if o not in skip and cb[o] != eb[o]: bad.append(o)
+    return bad
+
+
+def run_sched(L, E, n, rnd, verbose):
+    """whole scenes through ai_scheduler_tick, player_detection_update and enemy_intercept_dispatch"""
+    nbad = 0
+    frames = 0
+    for k in range(n):
+        sc = Scene(rnd, rnd.randint(3, 8)).build()
+        for i in range(2, sc.n + 1):
+            if rnd.random() < 0.3: aim(L, rnd, sc, i)
+        sc.to_c(L)
+        set_env(L, E, rnd, sc)
+        # airfields (0..2)
+        naf = rnd.choice([0, 1, 2])
+        afs = []
+        for a in range(naf):
+            o = sc.obj[rnd.randint(1, sc.n)]
+            afs.append((rnd.randint(2, sc.n), o['x'] + rnd.randint(-0x400000, 0x400000), 0, o['z'] + rnd.randint(-0x400000, 0x400000)))
+        flat = [v for r in afs for v in r]
+        first = L.shim_airfields(naf, I32(*flat)) if naf else L.shim_airfields(0, I32(0))
+        L.shim_get_brain.restype = ctypes.POINTER(ctypes.c_uint8)
+        L.shim_script_bytes.restype = ctypes.POINTER(ctypes.c_uint8)
+        for a in range(7):
+            idx = first + a
+            ln = L.shim_script_len(idx)
+            sc.scripts.append(bytes(L.shim_script_bytes(idx)[0:ln]))
+        # wake list: all brains but the player's, sorted by wake
+        wake = {}
+        for i in range(2, sc.n + 1):
+            wake[i] = (sc.sec + rnd.randint(-3, 4)) & 0xffff
+        order = sorted(wake, key=lambda i: wake[i])
+        for j, i in enumerate(order):
+            b = sc.brain[i]
+            struct.pack_into('<HH', b, 6, order[j + 1] if j + 1 < len(order) else 0, wake[i])
+            struct.pack_into('<H', b, 8, (sc.clk - rnd.randint(1, 600)) & 0xffff)
+            L.shim_brain(i, bytes(b))
+        L.shim_set_wake_list(order[0])
+        if k == DEBUG:
+            print('order', [(i, wake[i], sc.brain[i][0xc], struct.unpack_from('<H', sc.brain[i], 0x20)[0]) for i in order])
+        sc.to_emu(E)
+        E.w(DSEG, 0xe345, 'H', off_of(order[0]) + 0x18)
+        E.w(DSEG, 0xb4c8, 'H', naf)
+        for a, (ob, x, y, z) in enumerate(afs):
+            E.w(DSEG, 0xe468 + 0x31 * a, 'Hiii', off_of(ob), x, y, z)
+            E.w(DSEG, 0xe468 + 0x31 * a + 0x2f, 'H', SCRSEG + (first + a - 1) * 0x20)
+        for a in range(7):
+            E.u.mem_write((SCRSEG + (first + a - 1) * 0x20) * 16, sc.scripts[first + a - 1])
+        alert, tracked = rnd.random() < 0.6, rnd.random() < 0.5
+        last = [sc.obj[1]['x'], sc.obj[1]['y'], sc.obj[1]['z']]
+        L.shim_detection(alert, tracked, I32(*last), 0, 0)
+        L.shim_set_player_detected(0)
+        E.w(DSEG, 0xe64b, 'B', alert); E.w(DSEG, 0xe654, 'B', tracked)
+        E.w(DSEG, 0xe659, 'iii', *last)
+        E.w(DSEG, 0xb6be, 'H', 0); E.w(DSEG, 0xb6b4, 'H', 0); E.w(DSEG, 0xe60a, 'B', 0)
+        clk, sec = sc.clk, sc.sec
+        failed = False
+        for f in range(rnd.randint(5, 60)):
+            dt = rnd.randint(4, 40)
+            clk += dt
+            sec = clk >> 8
+            env = (ctypes.c_int32 * 15)()
+            E.w(DSEG, 0xe67f, 'I', clk); E.w(DSEG, 0xe67d, 'H', sec); E.w(DSEG, 0xe67b, 'H', dt)
+            L.shim_env_clock(clk, sec, dt)
+            # the player moves a bit
+            p = sc.obj[1]
+            p['x'] += rnd.randint(-0x8000, 0x8000); p['z'] += rnd.randint(-0x8000, 0x8000)
+            L.shim_obj_pos(1, p['x'], p['y'], p['z'])
+            E.w(OBJSEG, off_of(1) + 6, 'iii', p['x'], p['y'], p['z'])
+            E.log = []
+            L.shim_clear_log()
+            E.trace = [] if k == DEBUG and os.environ.get('AITRACE') else None
+            E.thinks = []
+            L.shim_trace.restype = ctypes.c_char_p
+            L.shim_trace(1)
+            try:
+                E.call_near(0x4634)
+                E.call_far(0x1068, 0xa13f)
+                E.call_far(0x1068, 0xa360)
+            except RuntimeError as ex:
+                print('scene %d frame %d: emulator %s' % (k, f, ex))
+                failed = True
+                break
+            L.shim_tick()
+            L.shim_detect()
+            L.shim_intercept()
+            frames += 1
+            bad = []
+            if E.respawn:  # the original copies a stack template to brain +0x1e/+0x2a: take its bytes
+                E.respawn = False
+                for i in range(1, sc.n + 1):
+                    cb = bytearray(L.shim_get_brain(i)[0:0x2b])
+                    eb = E.rd(OBJSEG, off_of(i) + 0x18, 0x2b)
+                    cb[0x1e], cb[0x2a] = eb[0x1e], eb[0x2a]
+                    L.shim_brain(i, bytes(cb))
+            ew_ = E.r(DSEG, 0xe345, 'H')[0]
+            cwl = L.shim_wake_list()
+            if not ((cwl == 0 and ew_ == 0) or (cwl and ew_ == off_of(cwl) + 0x18)):
+                bad.append('wake list C %d emu %04x' % (cwl, ew_))
+            for i in range(1, sc.n + 1):
+                cb = bytes(L.shim_get_brain(i)[0:0x2b])
+                eb = E.rd(OBJSEG, off_of(i) + 0x18, 0x2b)
+                d = brain_eq(sc, cb, eb)
+                if d: bad.append('brain %d at %s: C %s emu %s' % (i, ['%02x' % x for x in d[:8]], cb.hex(), eb.hex()))
+                ov = (ctypes.c_int32 * 8)()
+                L.shim_get_obj(i, ov)
+                eo = E.r(OBJSEG, off_of(i), 'HHHiiihhh')
+                cvals = [ov[0] & 0xffff, ov[1] & 0xffff, ov[2], ov[3], ov[4], s16(ov[5]), s16(ov[6]), s16(ov[7])]
+                evals = [eo[0], eo[1], eo[3], eo[4], eo[5], eo[6], eo[7], eo[8]]
+                if cvals != evals: bad.append('obj %d C %s emu %s' % (i, cvals, evals))
+            for name, ca, ea in (('seed', L.shim_get_seed(), E.r(DSEG, 0x0796, 'H')[0]),
+                                 ('detected', L.shim_player_detected(), E.r(DSEG, 0xe60a, 'B')[0]),
+                                 ('alertness', L.shim_alertness(), E.r(DSEG, 0xe66a, 'B')[0])):
+                if (ca & 0xffff) != ea: bad.append('%s C %x emu %x' % (name, ca, ea))
+            ct = L.shim_trace(1).decode().split()
+            if k == DEBUG or (verbose and E.thinks != ct):
+                print('frame', f, 'emu thinks', E.thinks, 'C', ct)
+                if E.trace: print('   trace', ' '.join(E.trace))
+            if bad:
+                if verbose: print('scene %d frame %d (n %d):\n   ' % (k, f, sc.n) + '\n   '.join(bad[:8]))
+                if k == DEBUG:
+                    for i in range(1, sc.n + 1): print('  obj', i, hex(sc.cls[i]), bytes(sc.brain[i]).hex())
+                failed = True
+                break
+        nbad += failed
+    print('sched: %d scenes, %d frames, %d mismatching scenes (%d intercept spawns)' % (n, frames, nbad, getattr(E, 'spawns', 0)))
+    return nbad
+
+
 def main():
     args = sys.argv[1:]
     what = args.pop(0) if args and not args[0].startswith('-') else 'all'
@@ -683,6 +871,7 @@ def main():
     bad = 0
     if what in ('all', 'math'): bad += run_math(L, E, n, rnd)
     if what in ('all', 'think'): bad += run_think(L, E, n, rnd, verbose or what == 'think')
+    if what in ('all', 'sched'): bad += run_sched(L, E, max(1, n // 10), rnd, verbose or what == 'sched')
     sys.exit(1 if bad else 0)
 
 

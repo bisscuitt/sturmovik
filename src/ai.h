@@ -64,8 +64,11 @@ void ai_wake_robj(const robj *o);
 void ai_kill_object(uint16_t id, int event, int delay);
 
 /* player_crash_begin 1068:9862 brain part: the player's brain enters the wreck state 7 (smoke:
- * the caller's argument, smoke puffs every 0.5 s) */
-void ai_player_crash_begin(bool smoke);
+ * the caller's argument, smoke puffs every 0.5 s; speed: the brain speed, 0 after an FM crash
+ * (2e81:01ed), the flying speed when shot down) */
+void ai_player_crash_begin(bool smoke, int32_t speed);
+/* the FM's speed in the player's brain (+0x1a, 24.8), every frame while flying */
+void ai_set_player_speed(int32_t speed);
 /* player_wreck_update 1068:98e1: one ai_think of the player's wreck (state 7) */
 void ai_player_wreck_update(void);
 
@@ -98,7 +101,9 @@ int ai_test_add_script(const uint8_t *b, int len);
 void ai_test_set_globals(int alertness, const uint8_t det_player[3], const uint8_t det_other[3], bool e35f);
 void ai_test_set_detection(bool alert, bool tracked, const int32_t last[3], uint16_t next_det, uint16_t next_icpt);
 int ai_test_alertness(void);
-void ai_test_set_airfield_script0(int seg);
+int ai_test_script_len(int idx);
+const uint8_t *ai_test_script(int idx);
+int ai_test_airfield_scripts(void); /* returns the first script index */
 #endif
 
 #endif

@@ -1292,9 +1292,15 @@ static void wreck_fall(void)
 static void arrived(void) { wb(B_FLAGS, rb(B_FLAGS) | 4); }
 static int32_t brl(uint16_t id, int off) { return (int32_t)((uint32_t)brw(id, off) | (uint32_t)brw(id, off + 2) << 16); }
 
+#ifdef AI_TEST
+void (*g_ai_trace)(int obj, int state);
+#endif
 static void ai_think(void)
 {
     int32_t g[3], g2[3];
+#ifdef AI_TEST
+    if (g_ai_trace) g_ai_trace(rw(B_OBJ), rb(B_STATE));
+#endif
     s_dt = (uint16_t)(clk() - rw(B_LAST));
 again:
     switch (rb(B_STATE)) {
@@ -1568,6 +1574,9 @@ again:
     else if (e0 && !rb(B_ENGAGE)) ev = 3;
     else if (!(rw(B_TIMEOUT) > sec())) ev = 0;
     else if ((rb(B_FLAGS) & 4) && rw(B_TIMEOUT) == 0xfffe) ev = 1;
+#ifdef AI_TEST
+    if (g_ai_trace && ev >= 0) g_ai_trace(rw(B_OBJ), 0x100 | ev);
+#endif
     if (ev >= 0) ai_behaviour(ev);
     ww(B_LAST, clk());
     uint16_t f = rw(H_FLAGS);
@@ -1577,6 +1586,12 @@ again:
         uint16_t w = (uint16_t)(sec() + s_delay); /* the carry is lost: 0xffff wakes a second early */
         ww(B_WAKE, w > 0x7ff0 ? 0x7ff0 : w);
     }
+#ifdef AI_TEST
+    if (g_ai_trace) g_ai_trace(rw(B_OBJ), 0x10000 | rw(B_WAKE));
+    if (g_ai_trace) g_ai_trace(rw(B_OBJ), 0x20000 | rw(H_YAW));
+    if (g_ai_trace) g_ai_trace(rw(B_OBJ), 0x30000 | rw(P_TURN));
+    if (g_ai_trace) g_ai_trace(rw(B_OBJ), 0x40000 | s_dt);
+#endif
 }
 
 /* ------------------------------------------------------------------ scheduler 4634 */
@@ -1816,11 +1831,18 @@ void ai_intercept_dispatch(void)
 
 /* ------------------------------------------------------------------ the player's wreck 9862 / 98e1 */
 
-void ai_player_crash_begin(bool smoke)
+void ai_set_player_speed(int32_t speed)
+{
+    if (!BR(PLAYER) || brb(PLAYER, 0xc) == 7) return;
+    brsw(PLAYER, 0x1a, (uint16_t)(uint32_t)speed);
+    brsw(PLAYER, 0x1c, (uint16_t)((uint32_t)speed >> 16));
+}
+
+void ai_player_crash_begin(bool smoke, int32_t speed)
 {
     if (!BR(PLAYER)) return;
-    brsw(PLAYER, 0x1a, (uint16_t)(uint32_t)g_ai_env.player_speed);
-    brsw(PLAYER, 0x1c, (uint16_t)((uint32_t)g_ai_env.player_speed >> 16));
+    brsw(PLAYER, 0x1a, (uint16_t)(uint32_t)speed);
+    brsw(PLAYER, 0x1c, (uint16_t)((uint32_t)speed >> 16));
     ai_load_state(PLAYER);
     wb(B_STATE, 7);
     ww(0xe39c, rw(H_YAW));
@@ -1939,6 +1961,28 @@ static void put24le(uint8_t *p, int32_t v) /* FUN_1068_79ff: bits 8..31 */
     p[0] = (uint8_t)((uint32_t)v >> 8), p[1] = (uint8_t)((uint32_t)v >> 16), p[2] = (uint8_t)((uint32_t)v >> 24);
 }
 
+/* the airfield landing scripts (airfield_add 7a54: a far block of 0x23 bytes per airfield) */
+static void build_airfield_scripts(void)
+{
+    s_airfield_script0 = s_nscript + 1;
+    for (int i = 0; i < MIS_AIRFIELDS; i++) {
+        uint8_t sc[0x23];
+        const int32_t *p = i < g_mis.nairfields ? g_mis.airfield[i].pos : (const int32_t[3]){0, 0, 0};
+        int n = 0;
+        sc[n++] = 0xfe, sc[n++] = 0xff, sc[n++] = 2;
+        put24le(sc + n, p[0]), n += 3;
+        put24le(sc + n, 0x3e800), n += 3;
+        put24le(sc + n, sub32(p[2], 0x271000)), n += 3;
+        sc[n++] = 0xfe, sc[n++] = 0xff, sc[n++] = 0xb;
+        put24le(sc + n, p[0]), n += 3;
+        put24le(sc + n, sub32(p[2], 0x3e800)), n += 3;
+        sc[n++] = 0x1e, sc[n++] = 0, sc[n++] = 0;
+        sc[n++] = 0xfe, sc[n++] = 0xff, sc[n++] = 0xfe;
+        sc[n++] = 0xfe, sc[n++] = 0xff, sc[n++] = 0xff;
+        add_script(sc, n);
+    }
+}
+
 bool ai_init(robj **objects, int nobj, const rworld *w)
 {
     ai_free();
@@ -1970,24 +2014,7 @@ bool ai_init(robj **objects, int nobj, const rworld *w)
     }
     if (nobj >= 2 && objects[2]) s_glist[s_nglist++] = 2;
     if (nobj >= 1 && objects[1]) s_glist[s_nglist++] = 1;
-    /* airfield landing scripts (airfield_add 7a54) */
-    s_airfield_script0 = s_nscript + 1;
-    for (int i = 0; i < MIS_AIRFIELDS; i++) {
-        uint8_t sc[0x23];
-        const int32_t *p = i < g_mis.nairfields ? g_mis.airfield[i].pos : (const int32_t[3]){0, 0, 0};
-        int n = 0;
-        sc[n++] = 0xfe, sc[n++] = 0xff, sc[n++] = 2;
-        put24le(sc + n, p[0]), n += 3;
-        put24le(sc + n, 0x3e800), n += 3;
-        put24le(sc + n, sub32(p[2], 0x271000)), n += 3;
-        sc[n++] = 0xfe, sc[n++] = 0xff, sc[n++] = 0xb;
-        put24le(sc + n, p[0]), n += 3;
-        put24le(sc + n, sub32(p[2], 0x3e800)), n += 3;
-        sc[n++] = 0x1e, sc[n++] = 0, sc[n++] = 0;
-        sc[n++] = 0xfe, sc[n++] = 0xff, sc[n++] = 0xfe;
-        sc[n++] = 0xfe, sc[n++] = 0xff, sc[n++] = 0xff;
-        add_script(sc, n);
-    }
+    build_airfield_scripts();
     /* object flags as world_create_object leaves them: class +2 | 0x801, 0x10 only for kind 5,
      * descriptor +0x2a; non-brain objects placed with no angles get 2 (world_add_object_auto) */
     for (int id = 3; id <= nobj; id++) {
@@ -2077,5 +2104,11 @@ void ai_test_set_detection(bool alert, bool tracked, const int32_t last[3], uint
     s_next_det = next_det, s_next_icpt = next_icpt;
 }
 int ai_test_alertness(void) { return s_alertness; }
-void ai_test_set_airfield_script0(int seg) { s_airfield_script0 = seg; }
+int ai_test_script_len(int idx) { return idx >= 1 && idx <= s_nscript ? s_script_len[idx - 1] : 0; }
+const uint8_t *ai_test_script(int idx) { return idx >= 1 && idx <= s_nscript ? s_script[idx - 1] : NULL; }
+int ai_test_airfield_scripts(void)
+{
+    build_airfield_scripts();
+    return s_airfield_script0;
+}
 #endif

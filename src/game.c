@@ -20,6 +20,8 @@
 #include <string.h>
 #include <strings.h>
 
+#include "ai.h"
+#include "ai_ext.h"
 #include "career.h"
 #include "cockpit.h"
 #include "collide.h"
@@ -82,6 +84,7 @@ static void game_clock_tick(game_t *g) /* 1068:ae28 */
     g->clock += (uint32_t)dt;
     g->clock_sec = (uint16_t)(g->clock >> 8);
     g_last_ticks = t;
+    ai_ext_clock_tick(g->clock_sec); /* expired radar illuminations DS:e64c (b6b6) */
 }
 
 /* wait for the next frame: interactive = at least min_ticks since the last clock tick */
@@ -319,8 +322,20 @@ static void world_rebuild(game_t *g)
 {
     robj pl = *g->player, sh = *g->shadow, seat = *g->seat, can = *g->canopy;
     bool subj_seat = g->subject == g->seat;
+    /* the AI moved and changed the mission objects: carry them over too */
+    int n = g->nobjmap;
+    robj *keep = calloc((size_t)n, sizeof *keep);
+    for (int i = 3; i < n; i++)
+        if (g->objmap[i]) keep[i] = *g->objmap[i];
     world_free(g);
     world_build(g);
+    for (int i = 3; i < n && i < g->nobjmap; i++)
+        if (g->objmap[i]) {
+            robj *next = g->objmap[i]->next;
+            *g->objmap[i] = keep[i];
+            g->objmap[i]->next = next;
+        }
+    free(keep);
     robj *dst[4] = {g->player, g->shadow, g->seat, g->canopy}, src[4] = {pl, sh, seat, can};
     for (int i = 0; i < 4; i++) {
         robj *next = dst[i]->next;
@@ -328,6 +343,7 @@ static void world_rebuild(game_t *g)
         dst[i]->next = next;
     }
     g->subject = subj_seat ? g->seat : g->player;
+    ai_rebind(g->objmap, &g->world);
 }
 
 /* ------------------------------------------------------------------ player */
@@ -421,36 +437,31 @@ static void player_death_finalize(game_t *g)
     }
 }
 
-/* the falling wreck (player_wreck_update 1068:98e1 runs the AI wreck state 7 through ai_think;
- * the AI is not ported yet): keep the last velocity, fall with gravity until the ground */
-static int32_t g_wreck_v[3];
-
-static void player_crash_begin(game_t *g) /* 1068:9862 */
+/* player_crash_begin 1068:9862: the player's brain becomes a falling wreck (AI state 7). After an
+ * FM crash the brain speed is 0 (2e81:01ed); smoke puffs every 0.5 s (argument 1). */
+static void player_crash_begin(game_t *g, bool smoke, int32_t speed)
 {
     if (g->player_dead) return;
     g->player_dead = 1;
-    fm_t *f = &g->fm;
-    int sp = (int)(fm_speed(f) >> 8); /* units per tick * 256 ... rough */
-    int32_t c = fx_cos(g->player->pitch), s = fx_sin(g->player->pitch);
-    int32_t h = (int32_t)sp * c >> 14;
-    g_wreck_v[0] = -(h * fx_sin(g->player->yaw) >> 14);
-    g_wreck_v[2] = h * fx_cos(g->player->yaw) >> 14;
-    g_wreck_v[1] = (int32_t)sp * s >> 14;
+    ai_player_crash_begin(smoke, speed);
     player_death_finalize(g);
 }
 
+/* player_wreck_update 1068:98e1: one ai_think of the wreck per frame (src/ai.c), the FM's
+ * +0x1a8 winds up to 0x6400, then player_death_finalize checks the ground */
 static void player_wreck_update(game_t *g)
 {
     if (g->player_dead >= 2) {
         g->player->y = exe_u16(exe_dsa(g->player->desc) + 0x28);
         return;
     }
-    robj *pl = g->player;
-    pl->x += g_wreck_v[0] * g->frame_dt;
-    pl->z += g_wreck_v[2] * g->frame_dt;
-    g_wreck_v[1] -= 4 * g->frame_dt;
-    pl->y += g_wreck_v[1] * g->frame_dt;
-    if (pl->y < 0) pl->y = 0;
+    ai_player_wreck_update();
+    int32_t *r = (int32_t *)&g->fm.b[0x1a8];
+    int32_t v;
+    memcpy(&v, r, 4);
+    v += (int32_t)((int64_t)0x4b00 * g->frame_dt >> 8);
+    if (v > 0x6400) v = 0x6400;
+    memcpy(r, &v, 4);
     player_death_finalize(g);
 }
 
@@ -486,7 +497,7 @@ static void player_update(game_t *g)
         sfx_play(SFX_EXPLOSION); /* sfx_09 */
         /* player_explode: the explosion is the weapons stage */
         if (!g->ejected) g_career.fate = 4;
-        player_crash_begin(g);
+        player_crash_begin(g, true, 0); /* brain speed 0 (2e81:01ed), player_crash_begin(1) */
     }
 }
 
@@ -1013,7 +1024,23 @@ static void sound_frame(game_t *g)
     in.thrust = f->b[0x1a9];              /* FM +0x1a9: thrust percent */
     in.speed = fm_w(f, 0xed);             /* brain +0x1b (word) */
     in.clock = (int32_t)g->clock;
-    /* lock/launch counters DS:e66b.., views 7/8 subjects: AI/weapons stage */
+    in.radar_lock = g_threat_lock[0], in.ir_lock = g_threat_lock[2];
+    in.radar_msl = g_threat_missile[0], in.ir_msl = g_threat_missile[2];
+    /* views 7/8: the viewed object DS:011a */
+    if (g->target_prev && g->target_prev < g->nobjmap && g->objmap[g->target_prev]) {
+        const robj *o = g->objmap[g->target_prev];
+        const uint8_t *b = ai_brain(g->target_prev);
+        in.subj_visible = (o->flags & 0x801) == 0x801;
+        if (b) {
+            uint16_t cls = (uint16_t)(b[0] | b[1] << 8);
+            in.subj_has_brain = b[0xc] != 0;
+            in.subj_kind = exe_u8(exe_dsa((uint16_t)(cls + 0x12)));
+            in.subj_speed = (int16_t)(b[0x1b] | b[0x1c] << 8);
+            in.subj_moving = b[0xd] != 0;
+        }
+        in.subj_excluded = o->desc == 0x7db2 || o->desc == 0x83a4 || o->desc == 0x82b4;
+        in.subj_heading = o->yaw;
+    }
     sound_update_frame(&in);
 }
 
@@ -1052,7 +1079,9 @@ static void draw_frame(game_t *g)
         g->stars->z = g->cam.z;
     }
     rstats st;
+    g_render_drawn = ai_wake_robj; /* the drawn objects' brains think every frame (454a) */
     render_view(g->fb, &g->world, &g->cam, &st);
+    g_render_drawn = NULL;
     if (hidden) hidden->flags = saved;
     hud_draw(g);
     if (g->draw_cockpit) cockpit_frame_end(g);
@@ -1060,6 +1089,43 @@ static void draw_frame(game_t *g)
         gfx_reset_clip();
         gfx_hline(0, SCREEN_W - 1, SCREEN_H - 1, 0);
     }
+}
+
+/* the AI moved / changed an object: the collision copy and the mission record follow */
+static void ai_object_stored(uint16_t id)
+{
+    game_t *g = &g_game;
+    if (id >= g->nobjmap || !g->objmap[id]) return;
+    const robj *o = g->objmap[id];
+    collide_set_pos(id, o->x, o->y, o->z, o->yaw);
+    collide_set_dead(id, !(o->flags & OBJ_ACTIVE));
+    mis_obj *m = mission_obj(id);
+    if (m && id > 2) {
+        if (m->desc != o->desc) collide_set_desc(id, o->desc);
+        m->x = o->x, m->y = o->y, m->z = o->z, m->heading = (uint16_t)o->yaw, m->desc = o->desc;
+    }
+}
+
+/* 32e6:014e(looker, p0, p1, 0, NULL, 0x1000, 0, 0, 0, 0): buildings between the AI and its target */
+static int ai_line_of_sight(const int32_t p0[3], const int32_t p1[3], uint16_t exclude)
+{
+    collide_opts o = {exclude, 0x1000, false, false, false, false};
+    int32_t hit[3];
+    return collide_segment(p0, p1, 0, hit, &o);
+}
+
+/* the DS globals the AI reads, every frame before ai_scheduler_tick */
+static void ai_env_update(game_t *g)
+{
+    ai_env *e = &g_ai_env;
+    e->clock = g->clock, e->clock_sec = g->clock_sec, e->frame_dt = g->frame_dt;
+    e->view_mode = g->view_mode;
+    e->target = g->target, e->target_prev = g->target_prev;
+    e->cam_x = g->cam.x, e->cam_z = g->cam.z; /* DS:de46 / de4e: last frame's camera */
+    e->jammer_a = g->jammer_a, e->jammer_b = g->jammer_b;
+    e->player_speed = g->fm.brain_speed;
+    e->detail = g_career.detail;
+    ai_set_player_speed(g->fm.brain_speed);
 }
 
 static void game_setup(game_t *g, framebuffer *fb)
@@ -1086,6 +1152,13 @@ static void game_setup(game_t *g, framebuffer *fb)
     g->subject = g->player; /* DS:bab5 */
     memset(&g_ej, 0, sizeof g_ej);
     collide_init();
+    /* the AI brains (load_scenario_file's first ai_behaviour pass, the wake list) */
+    memset(&g_ai_env, 0, sizeof g_ai_env);
+    g_ai_env.detail = g_career.detail;
+    g_ai_env.weather = g->tod;
+    g_ai_on_store = ai_object_stored;
+    g_ai_segment = ai_line_of_sight;
+    ai_init(g->objmap, g_mis.nobj, &g->world);
 }
 
 bool game_run(framebuffer *fb)
@@ -1166,10 +1239,15 @@ bool game_run(framebuffer *fb)
         g->shadow->y = 0;
         g->shadow->z = g->player->z;
         g->shadow->yaw = g->player->yaw;
-        /* ai_scheduler_tick, damage_effects_tick, maybe_update_player_signature,
-         * player_detection_update: AI/weapons stage */
+        ai_env_update(g);
+        ai_scheduler_tick(); /* 1068:4634 */
+        /* damage_effects_tick, maybe_update_player_signature: weapons stage */
+        ai_detection_update(); /* player_detection_update 1068:a13f */
         waypoint_reached_check(g);
-        /* enemy_intercept_dispatch, blink lights: AI stage */
+        ai_intercept_dispatch(); /* enemy_intercept_dispatch 1068:a360 */
+        if (g_ai_target_cleared) g->target = 0, g_ai_target_cleared = false;
+        if (g_ai_target_prev_cleared) g->target_prev = 0, g_ai_target_prev_cleared = false;
+        /* blink lights 38bf:016e: renderer stage */
         if (g->target_prev == 0 && (g->view_mode == VIEW_TO_TARGET || g->view_mode == VIEW_FROM_TARGET || g->view_mode == VIEW_TARGET))
             set_view_mode(g, VIEW_COCKPIT);
         draw_frame(g);
@@ -1200,9 +1278,10 @@ bool game_run(framebuffer *fb)
     cockpit_free();
     hud_free();
     g_career.ditched = g->ejected;
-    /* DS:e60a is set by player_detection_update 1068:a13f (the AI stage): not yet */
-    mission_end_input in = {fm_x(&g->fm), fm_z(&g->fm), fm_status(&g->fm), false, 0x7fff, 0x7fff};
+    /* DS:e60a: player_detection_update 1068:a13f */
+    mission_end_input in = {fm_x(&g->fm), fm_z(&g->fm), fm_status(&g->fm), g_ai_player_detected, 0x7fff, 0x7fff};
     mission_evaluate_end(&in);
+    ai_free();
     collide_free();
     world_free(g);
     free_script();

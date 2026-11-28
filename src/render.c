@@ -538,6 +538,8 @@ static void batch_flush(void)
     }
 }
 
+void (*g_render_drawn)(const robj *o);
+
 /* cull_object_list 6cf6 with start 0 / stride 1 */
 static void cull_list(robj *o)
 {
@@ -551,6 +553,7 @@ static void cull_list(robj *o)
             o->flags |= OBJ_QUEUED;
             g_nrec++;
             g_batch[g_nbatch++] = r;
+            if (g_render_drawn) g_render_drawn(o);
         }
     }
 }

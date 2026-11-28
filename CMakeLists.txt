@@ -36,6 +36,9 @@ add_executable(sturmovik
     src/hud.c
     src/cockpit.c
     src/collide.c
+    src/ai.c
+    src/aimath.c
+    src/ai_ext_stub.c
     src/menu.c
     src/x86.c
     src/sound.c

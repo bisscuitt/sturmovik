@@ -181,7 +181,13 @@ void shim_log(int i, int32_t *v) { memcpy(v, s_log[i], sizeof s_log[0]); }
 void shim_clear_log(void) { s_nlog = 0; }
 void shim_tick(void) { ai_scheduler_tick(); }
 void shim_detect(void) { ai_detection_update(); }
-void shim_intercept(void) { ai_intercept_dispatch(); }
+void shim_intercept(void)
+{
+    ai_intercept_dispatch();
+    /* the game clears DS:0118 / 011a (g_game.target / target_prev) */
+    if (g_ai_target_cleared) g_ai_env.target = 0, g_ai_target_cleared = false;
+    if (g_ai_target_prev_cleared) g_ai_env.target_prev = 0, g_ai_target_prev_cleared = false;
+}
 int shim_wake_list(void) { return ai_wake_list(); }
 void shim_set_wake_list(int h) { ai_test_set_wake_list((uint16_t)h); }
 int shim_player_detected(void) { return g_ai_player_detected; }
@@ -194,3 +200,37 @@ int shim_approach(int c, int t, int s) { return am_approach((int16_t)c, (int16_t
 void shim_move(int32_t *p, int32_t d, int pitch, int yaw) { am_move(p, d, (int16_t)pitch, (int16_t)yaw); }
 int shim_isqrt(uint32_t v) { return am_isqrt(v); }
 int shim_norm(int a) { return am_norm((int16_t)a); }
+
+/* airfields: n records of {obj, x, y, z}; builds the landing scripts, returns the first index */
+int shim_airfields(int n, const int32_t *v)
+{
+    g_mis.nairfields = n;
+    for (int i = 0; i < n && i < MIS_AIRFIELDS; i++) {
+        g_mis.airfield[i].obj = (uint16_t)v[4 * i];
+        for (int k = 0; k < 3; k++) g_mis.airfield[i].pos[k] = v[4 * i + 1 + k];
+    }
+    return ai_test_airfield_scripts();
+}
+void shim_env_clock(int32_t clk, int sec, int dt)
+{
+    g_ai_env.clock = (uint32_t)clk, g_ai_env.clock_sec = (uint16_t)sec, g_ai_env.frame_dt = (int16_t)dt;
+}
+void shim_obj_pos(int id, int32_t x, int32_t y, int32_t z) { s_robj[id].x = x, s_robj[id].y = y, s_robj[id].z = z; }
+int shim_script_len(int idx) { return ai_test_script_len(idx); }
+const uint8_t *shim_script_bytes(int idx) { return ai_test_script(idx); }
+
+extern void (*g_ai_trace)(int obj, int state);
+static char s_trace[4096];
+static void trace_cb(int obj, int state)
+{
+    size_t n = strlen(s_trace);
+    if (n < sizeof s_trace - 16) snprintf(s_trace + n, sizeof s_trace - n, "%d:%x ", obj, state);
+}
+const char *shim_trace(int on)
+{
+    g_ai_trace = on ? trace_cb : NULL;
+    static char out[4096];
+    strcpy(out, s_trace);
+    s_trace[0] = 0;
+    return out;
+}
