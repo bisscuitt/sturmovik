@@ -1,0 +1,4 @@
+Nuked OPL3 — cycle-accurate Yamaha YMF262 (OPL3) emulator, used here in OPL2 (YM3812) mode.
+Upstream: https://github.com/nukeykt/Nuked-OPL3  commit 765ec962e473aeb767e4cba74ffdc8f588ffbfe8
+Copyright (C) 2013-2020 Nuke.YKT.  Licence: GNU LGPL 2.1 or later (see LICENSE).
+Files are unmodified copies of opl3.c and opl3.h.
