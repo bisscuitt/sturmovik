@@ -5,6 +5,7 @@
  * x/y/z into 5 bytes at DS:e398) behave exactly; routines are named by their address. */
 #include "ai.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -2059,6 +2060,19 @@ bool ai_init(robj **objects, int nobj, const rworld *w)
     sched_resort();
     g_ai_env.clock = saved_clock, g_ai_env.clock_sec = saved_clock_sec;
     return true;
+}
+
+void ai_debug_dump(FILE *f, uint32_t frame)
+{
+    for (int id = 1; id <= s_nobj; id++) {
+        if (!BR(id) || !s_obj[id]) continue;
+        const uint8_t *b = BR(id);
+        const robj *o = s_obj[id];
+        uint16_t c = brw((uint16_t)id, 0);
+        fprintf(f, "ai: f %u obj %d cls %04x kind %d st %02x eng %d flags %04x pos %d,%d,%d yaw %d spd %d tgt %d wake %d\n",
+                frame, id, c, ds8((uint16_t)(c + 0x12)), b[0xc], b[0xd], o->flags, o->x >> 8, o->y >> 8, o->z >> 8,
+                o->yaw, (int)brl((uint16_t)id, 0x1a) >> 8, brw((uint16_t)id, 0x14), brw((uint16_t)id, 0xa));
+    }
 }
 
 #ifdef AI_TEST

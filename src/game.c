@@ -1114,6 +1114,8 @@ static int ai_line_of_sight(const int32_t p0[3], const int32_t p1[3], uint16_t e
     return collide_segment(p0, p1, 0, hit, &o);
 }
 
+static int g_ai_trace_every; /* SU_AI_TRACE=N: dump the brains every N frames */
+
 /* the DS globals the AI reads, every frame before ai_scheduler_tick */
 static void ai_env_update(game_t *g)
 {
@@ -1164,6 +1166,8 @@ static void game_setup(game_t *g, framebuffer *fb)
 bool game_run(framebuffer *fb)
 {
     g_trace = getenv("SU_GAME_TRACE") != NULL;
+    g_ai_trace_every = getenv("SU_AI_TRACE") ? atoi(getenv("SU_AI_TRACE")) : 0;
+    if (g_ai_trace_every) fprintf(stderr, "ai: mission %s year %d tier %d\n", g_mis.file, g_mis.year, g_mis.tier);
     game_t *g = &g_game;
     g_ms0 = plat_ticks_ms();
     g_fake_ticks = 0x1000;
@@ -1245,6 +1249,7 @@ bool game_run(framebuffer *fb)
         ai_detection_update(); /* player_detection_update 1068:a13f */
         waypoint_reached_check(g);
         ai_intercept_dispatch(); /* enemy_intercept_dispatch 1068:a360 */
+        if (g_ai_trace_every && g->frame % (unsigned)g_ai_trace_every == 0) ai_debug_dump(stderr, g->frame);
         if (g_ai_target_cleared) g->target = 0, g_ai_target_cleared = false;
         if (g_ai_target_prev_cleared) g->target_prev = 0, g_ai_target_prev_cleared = false;
         /* blink lights 38bf:016e: renderer stage */

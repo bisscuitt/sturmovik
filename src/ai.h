@@ -13,6 +13,7 @@
 #define SU_AI_H
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include "render.h"
 
@@ -71,6 +72,9 @@ void ai_player_crash_begin(bool smoke, int32_t speed);
 void ai_set_player_speed(int32_t speed);
 /* player_wreck_update 1068:98e1: one ai_think of the player's wreck (state 7) */
 void ai_player_wreck_update(void);
+
+/* one line per brain (SU_AI_TRACE) */
+void ai_debug_dump(FILE *f, uint32_t frame);
 
 /* accessors (tests, cockpit/sound inputs) */
 uint8_t *ai_brain(uint16_t id);      /* NULL if the object has no brain */
