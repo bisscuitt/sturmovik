@@ -568,6 +568,12 @@ robj *rworld_add_child(rworld *w, robj *group, uint16_t desc, int32_t x, int32_t
     return o;
 }
 
+static void poke16_ds(uint16_t ds, uint16_t v)
+{
+    uint32_t a = exe_dsa(ds);
+    if (a + 1 < g_exe.len) g_exe.img[a] = (uint8_t)v, g_exe.img[a + 1] = (uint8_t)(v >> 8);
+}
+
 static void put16(uint32_t a, uint16_t v) { g_exe.img[a] = (uint8_t)v, g_exe.img[a + 1] = (uint8_t)(v >> 8); }
 static void put32(uint32_t a, uint32_t v) { put16(a, (uint16_t)v), put16(a + 2, (uint16_t)(v >> 16)); }
 
@@ -962,14 +968,96 @@ static void cull_list(robj *parent, robj *o, int stride, int start)
     }
 }
 
-/* Pre-draw hooks (model header +2/+4, called by draw_object c6fa) toggle draw-tree nodes between
- * 0x03 (list) and 0x01 (empty leaf). Only the Su-25's is ported: 38bf:02f2 shows the near
- * model's node DS:a487 (6 faces: landing gear) only for the player with FM +0x1a6 set. */
+/* ------------------------------------------------------------------ model animation */
+static void poke8(uint16_t ds, uint8_t v)
+{
+    uint32_t a = exe_dsa(ds);
+    if (a < g_exe.len) g_exe.img[a] = v;
+}
+
+/* maybe_blink_lights_select 38bf:00a9: six light faces (type 8 = never, 0 = always) cycle with
+ * the clock in 1/4 s steps */
+static void blink_select(uint32_t clock)
+{
+    static const uint16_t f[6] = {0x8349, 0x8334, 0x832a, 0x8320, 0x8316, 0x830c};
+    for (int i = 0; i < 6; i++) poke8(f[i], 8);
+    int32_t t = (int32_t)clock / 0x40;
+    int si = t & 0xf, di = (int)((t >> 4) & 3);
+    if (di == 0) {
+        poke8(0x8349, 0);
+        if (si < 8) poke8(0x8334, 0);
+        else poke8(si & 1 ? 0x830c : 0x8316, 0);
+    } else if (di == 2) {
+        poke8(0x8334, 0);
+        if (si < 8) poke8(0x8349, 0);
+        else poke8(si & 1 ? 0x832a : 0x8320, 0);
+    } else if (si < 8) {
+        poke8(0x8349, 0), poke8(0x8334, 0);
+    } else if (si & 1) {
+        poke8(0x832a, 0), poke8(0x830c, 0);
+    } else {
+        poke8(0x8320, 0), poke8(0x8316, 0);
+    }
+}
+
+static uint8_t g_anim2, g_anim3; /* DS:34b4 (0..1), DS:34b5 (0..2) */
+static uint16_t g_radar_angle;   /* DS:92f2 */
+
+/* maybe_blink_lights_update 38bf:016e, once per frame (game_main): lights, the radar dish
+ * angle, and the rotor / beacon draw-tree nodes (1 = empty leaf, 3 = list) */
+void render_animate(uint32_t clock, int detail)
+{
+    blink_select(clock);
+    if (++g_anim2 >= 2) g_anim2 = 0;
+    if (++g_anim3 >= 3) g_anim3 = 0;
+    if (detail == 2) g_radar_angle = (uint16_t)geom_angle_norm(g_radar_angle + 0x78); /* angle_add 49a6 */
+    else g_radar_angle = 0;
+    poke16_ds(0x92f2, g_radar_angle);
+    static const uint16_t rot[3][6] = {{0x6c4d, 0x6c27, 0x77a0, 0x77c6, 0x46d1, 0x3fc6},
+                                       {0x6c55, 0x6c2f, 0x7798, 0x77be, 0x46c7, 0x3fd0},
+                                       {0x6c5d, 0x6c37, 0x7790, 0x77b6, 0x46bd, 0x3fe1}};
+    for (int k = 0; k < 3; k++)
+        for (int i = 0; i < 6; i++) poke8(rot[k][i], 1);
+    for (int i = 0; i < 6; i++) poke8(rot[g_anim3][i], 3);
+    static const uint16_t a[3] = {0x61a1, 0x45d3, 0x407a}, b[3] = {0x619b, 0x45cd, 0x4074};
+    for (int i = 0; i < 3; i++) {
+        poke8(a[i], g_anim2 ? 1 : 3);
+        poke8(b[i], g_anim2 ? 3 : 1);
+    }
+}
+
+/* Pre-draw hooks (model header +2/+4, far, called by draw_object c6fa before the image check)
+ * switch draw-tree nodes between 0x03 (list) and 0x01 (empty leaf). The 38bf ones are here; the
+ * 1068 ones (flare 95de, smoke 9c17, ...) are gameplay hooks (g_render_hooks.predraw). */
 static void predraw_hook(const drec *r)
 {
     const msub *m = r->model;
-    if (m->hdr == exe_dsa(0xa007) && exe_dsa(0xa487) < g_exe.len)
-        g_exe.img[exe_dsa(0xa487)] = (r->obj->flags & OBJ_GEAR) ? 3 : 1;
+    uint16_t off = exe_u16(m->hdr + 2), seg = exe_u16(m->hdr + 4);
+    if (seg != 0x28bf) return; /* 38bf before relocation */
+    const robj *o = r->obj;
+    int16_t cls = g_render_hooks.obj_word ? g_render_hooks.obj_word(o, 0x18) : 0;
+    switch (off) {
+    case 0x0270: { /* KC135: the parts of class 0x1b50 */
+        uint8_t v = cls == 0x1b50 ? 3 : 1;
+        poke8(0x7cf4, v), poke8(0x7a30, v), poke8(0x7cb3, v), poke8(0x7ca8, v);
+        break;
+    }
+    case 0x02a6: { /* BRDM: the parts of class 0x19ce */
+        uint8_t v = cls == 0x19ce ? 3 : 1;
+        poke8(0x4cd8, v), poke8(0x4b4e, v);
+        break;
+    }
+    case 0x02d8: /* HOKUM near model: node 6b87 (38bf:0647) only below 100 units and not falling */
+        if (m->hdr == exe_dsa(0x6672)) {
+            int st = g_render_hooks.obj_word ? (uint8_t)g_render_hooks.obj_word(o, 0x24) : 0;
+            poke8(0x6b87, o->y < 0x6400 && st != 7 ? 3 : 1);
+        }
+        break;
+    case 0x02f2: /* Su-25 near model: the landing gear (node a487) for the player with FM +0x1a6 */
+        if (m->hdr == exe_dsa(0xa007)) poke8(0xa487, (o->flags & OBJ_GEAR) ? 3 : 1);
+        break;
+    default: break; /* 016d, 02d6, 02d7, 02f1, 031a: empty */
+    }
 }
 
 void render_view(framebuffer *fb, rworld *w, const rcamera *cam, rstats *st)

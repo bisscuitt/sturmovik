@@ -120,6 +120,9 @@ void render_add_sky_objects(rworld *w, int tod, int detail, robj **stars, robj *
 /* game_main 1068:1259..1296 before each render: SPHERES snaps to the camera on its 1024-unit
  * grid (38bf:0516), STARS takes the camera position (38bf:049d) */
 void render_follow_camera(robj *stars, robj *spheres, const rcamera *c);
+/* maybe_blink_lights_update 38bf:016e, once per frame before the camera (clock = DS:e67f):
+ * runway lights, rotors, beacons and the radar dish angle */
+void render_animate(uint32_t clock, int detail);
 /* apply_time_of_day 1068:ac81 again (after every in-flight menu choice, 2d62:0b02) */
 void render_sky_objects_update(robj *stars, robj *spheres, int tod, int detail);
 
@@ -135,6 +138,9 @@ typedef struct {
     void (*predraw)(const robj *o);
     void (*face_cb)(const robj *o, uint16_t fn, int sx, int sy);
     void (*post)(const struct drec *list);
+    /* the original object's word at off >= 0x18 (the inline AI brain: +0x18 class, +0x24 ...)
+     * for the 38bf pre-draw hooks; 0 without a brain */
+    int16_t (*obj_word)(const robj *o, int off);
 } render_hooks;
 extern render_hooks g_render_hooks;
 

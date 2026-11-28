@@ -911,6 +911,7 @@ static void eject_place(robj *o, const robj *from)
     o->yaw = from->yaw;
     o->pitch = from->pitch;
     o->roll = from->roll;
+    render_track(&g_game.world, o); /* tracked_object_add */
 }
 
 static int16_t muldiv(int16_t a, int16_t b, int16_t c) { return (int16_t)((int32_t)a * b / c); } /* 2cc5:01b6 */
@@ -1294,6 +1295,19 @@ static void write_shot(game_t *g, const char *path)
             (int)(fm_y(&g->fm) >> 8), fm_heading(&g->fm));
 }
 
+/* the original object's word at off (>= 0x18: the inline brain) for the renderer's hooks */
+static int16_t obj_word(const robj *o, int off)
+{
+    const game_t *g = &g_game;
+    for (int id = 1; id < g->nobjmap; id++)
+        if (g->objmap[id] == o) {
+            const uint8_t *b = ai_brain((uint16_t)id);
+            int k = off - 0x18;
+            return b && k >= 0 && k + 1 < AI_BRAIN_SIZE ? (int16_t)(b[k] | b[k + 1] << 8) : 0;
+        }
+    return 0;
+}
+
 static void draw_frame(game_t *g)
 {
     /* game_main 1068:05c7: draw the cockpit if the panel is on and we sit in the cockpit view */
@@ -1320,6 +1334,7 @@ static void draw_frame(game_t *g)
     rstats st;
     weapons_render_begin(g, g->view_mode == VIEW_COCKPIT); /* DS:0114 (1068:121b) */
     g_render_drawn = ai_wake_robj; /* the drawn objects' brains think every frame (454a) */
+    g_render_hooks.obj_word = obj_word;
     render_view(g->fb, &g->world, &g->cam, &st);
     g_render_drawn = NULL;
     weapons_render_end();
@@ -1505,7 +1520,7 @@ bool game_run(framebuffer *fb)
         if (g_ai_trace_every && g->frame % (unsigned)g_ai_trace_every == 0) ai_debug_dump(stderr, g->frame);
         if (g_ai_target_cleared) g->target = 0, g_ai_target_cleared = false;
         if (g_ai_target_prev_cleared) g->target_prev = 0, g_ai_target_prev_cleared = false;
-        /* blink lights 38bf:016e: renderer stage */
+        render_animate(g->clock, g_career.detail); /* maybe_blink_lights_update 38bf:016e */
         if (g->target_prev == 0 && (g->view_mode == VIEW_TO_TARGET || g->view_mode == VIEW_FROM_TARGET || g->view_mode == VIEW_TARGET))
             set_view_mode(g, VIEW_COCKPIT);
         draw_frame(g);
