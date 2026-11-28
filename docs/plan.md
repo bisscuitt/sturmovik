@@ -50,3 +50,12 @@ Higher resolution and widescreen via an optional GL renderer, remappable control
 
 ## Notes
 - The copy protection is a manual word lookup. Answers are in `strings2.bin` (English word + transliterated Russian in the Cyrillic font's encoding), e.g. ЭКИПАЖА = "cockpit".
+
+## Hand-off: front end → gameplay/renderer
+- **Map positions.** Positions are file units <<8. The map uses pos>>16: x = (x>>16)*211/1031 + {3,98,61}[year] - 4, y = 0xb6 - (z>>16)*183/1031.
+- **Random locations.** "Random unused location of type t" = random(count of unused locations of that type), counted in table order. A slot's place name is that location's name byte (DS:e3d0[slot], template code `05 nn`). The landing waypoint is listed last.
+- **`src/mission.c`** is a simplified placement pass. Replace it with a port of the real loader 1068:81d2. The briefing and map only need the waypoint list, slot place names, variant and briefing text.
+- **Briefing text** is extracted statically from overlay entry 0 (a `rep movsb` of one of N texts). Once the 8086 overlay interpreter exists, run entry 0 there instead.
+- **Loadout.** `apply_loadout` is a stub. It must copy the 5-byte entries from the per-hardpoint tables at DS:3138 into the stores at DS:e1ab/e1c3/e219 (weapon ids in `g_career.p.hardpoints[]`). Each empty hardpoint (weapon 12) adds 500 to DS:2c82, probably fuel.
+- **Hand-off point.** `frontend_run()` in `src/frontend.c` prints "ready to fly" after the loadout; mission_init and the flight loop go there. Esc in briefing/loadout already returns to mission select.
+- **Regression.** Run `tools/frontend_regress.sh` after any front-end change (24 cases, all 0 px).
