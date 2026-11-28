@@ -11,6 +11,7 @@ The engine is new code. **It needs your original game files**: put the original 
 | `tools/pxpk.py` | PXPK picture → PNG |
 | `tools/pnt.py` | PNT 3D model → OBJ / preview render |
 | `tools/dosbox-headless.sh` | runs the original headless and silent (private Xvfb, no audio) for reference captures |
+| `tools/frontend_regress.sh` | replays scripted front-end runs and compares each frame with DOSBox captures |
 | `tools/ghidra/` | Ghidra headless scripts (`SetDS.py`, `ExportDecomp.py`) |
 | `docs/` | plan, format specs, RE notes |
 | `build/` | generated: extracted assets, PNGs, models, Ghidra project, decomp dump, screenshots (git-ignored) |
@@ -23,3 +24,12 @@ GH=~/ghidra/ghidra_11.0.3_PUBLIC/support/analyzeHeadless
 $GH build/re/ghidra su25 -import build/re/SU25_UNP.EXE -overwrite \
     -scriptPath tools/ghidra -preScript SetDS.py 41d7 -postScript ExportDecomp.py build/re/decomp
 ```
+
+## Running the engine
+```sh
+cmake -S . -B build/cmake && cmake --build build/cmake
+./build/cmake/sturmovik --screen frontend          # roster -> Pravda -> missions -> briefing -> map -> loadout
+./build/cmake/sturmovik --screen roster --headless --keys Enter,"Ivan",Enter --shot out.ppm
+```
+`--screen` also takes `protect`, `pravda`, `missions`, `briefing`, `map`, `weapons` (with `--mission N --variant N`).
+Pilots are saved to `$XDG_CONFIG_HOME/sturmovik/su25.cfg` (`--cfg FILE` to override); the files in `su25/` are never written.
