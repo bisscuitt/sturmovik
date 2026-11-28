@@ -17,6 +17,11 @@ int plat_init(const char *title, int scale, bool headless);
 void plat_shutdown(void);
 void plat_present(const framebuffer *fb);
 bool plat_poll(int *key_out); /* false when quit requested; *key_out = SDL keycode or 0 */
+/* Same, but *key_out is a DOS/BIOS-style code as the original's kbd_get_key returns it:
+ * ASCII for printable keys (shift applied), 0x0d Enter, 0x1b Esc, 0x08 Backspace, 0x03 Ctrl-C,
+ * scancode<<8 for extended keys (0x4800 Up, 0x5000 Down, 0x4b00 Left, 0x4d00 Right, 0x4900 PgUp,
+ * 0x5100 PgDn, 0x4700 Home, 0x4f00 End, 0x4a00 keypad -, 0x4e00 keypad +). 0 = none. */
+bool plat_poll_dos(int *key_out);
 uint64_t plat_ticks_ms(void);
 void plat_delay(uint32_t ms);
 int plat_screenshot(const framebuffer *fb, const char *png_or_ppm_path);

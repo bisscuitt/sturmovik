@@ -70,6 +70,51 @@ bool plat_poll(int *key_out)
     return true;
 }
 
+static int dos_code(SDL_Keycode k, SDL_Keymod mod)
+{
+    bool shift = (mod & SDL_KMOD_SHIFT) != 0, ctrl = (mod & SDL_KMOD_CTRL) != 0;
+    switch (k) {
+    case SDLK_RETURN: case SDLK_KP_ENTER: return 0x0d;
+    case SDLK_ESCAPE: return 0x1b;
+    case SDLK_BACKSPACE: return 0x08;
+    case SDLK_TAB: return 0x09;
+    case SDLK_UP: case SDLK_KP_8: return 0x4800;
+    case SDLK_DOWN: case SDLK_KP_2: return 0x5000;
+    case SDLK_LEFT: case SDLK_KP_4: return 0x4b00;
+    case SDLK_RIGHT: case SDLK_KP_6: return 0x4d00;
+    case SDLK_PAGEUP: case SDLK_KP_9: return 0x4900;
+    case SDLK_PAGEDOWN: case SDLK_KP_3: return 0x5100;
+    case SDLK_HOME: case SDLK_KP_7: return 0x4700;
+    case SDLK_END: case SDLK_KP_1: return 0x4f00;
+    case SDLK_KP_MINUS: return 0x4a00;
+    case SDLK_KP_PLUS: return 0x4e00;
+    default: break;
+    }
+    if (k >= 0x20 && k < 0x7f) {
+        int c = (int)k;
+        if (ctrl && c >= 'a' && c <= 'z') return c - 'a' + 1;
+        if (shift) {
+            static const char from[] = "1234567890-=[];'`\\,./", to[] = "!@#$%^&*()_+{}:\"~|<>?";
+            if (c >= 'a' && c <= 'z') return c - 32;
+            for (int i = 0; from[i]; i++)
+                if (from[i] == c) return to[i];
+        }
+        return c;
+    }
+    return 0;
+}
+
+bool plat_poll_dos(int *key_out)
+{
+    SDL_Event e;
+    *key_out = 0;
+    while (SDL_PollEvent(&e)) {
+        if (e.type == SDL_EVENT_QUIT) return false;
+        if (e.type == SDL_EVENT_KEY_DOWN && !*key_out) *key_out = dos_code(e.key.key, e.key.mod);
+    }
+    return true;
+}
+
 uint64_t plat_ticks_ms(void) { return SDL_GetTicks(); }
 void plat_delay(uint32_t ms) { SDL_Delay(ms); }
 
