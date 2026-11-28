@@ -2,6 +2,7 @@
  * The image cache (987c/97f7) is not reproduced: on a still frame it draws the same picture. */
 #include "render_int.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -230,102 +231,416 @@ static uint16_t cw_of(int fi)
     return (uint16_t)(g_m->color[fi] | exe_u8(g_m->face_at[fi] + 4) << 8);
 }
 
-static bool y_inside(const vrec *v, int shift, int dir)
-{
-    int64_t y = v->y < 0 ? -(int64_t)v->y : v->y, z = v->z;
-    return dir ? y <= (z >> shift) : (y >> shift) <= z;
-}
-
-/* clip a 3D polygon against plane  sgn*c <= z  (c = y or x, scaled by the guard-band shift) */
-static int clip_plane(vrec *in, int n, vrec *out, int axis, int sgn, int shift, int dir)
-{
-    int m = 0;
-    for (int i = 0; i < n; i++) {
-        vrec *p = &in[i], *q = &in[(i + 1) % n];
-        int64_t pc = sgn * (int64_t)(axis ? p->y : p->x), qc = sgn * (int64_t)(axis ? q->y : q->x);
-        int64_t pd = dir ? ((int64_t)p->z >> shift) - pc : (int64_t)p->z - (pc >> shift);
-        int64_t qd = dir ? ((int64_t)q->z >> shift) - qc : (int64_t)q->z - (qc >> shift);
-        if (pd >= 0) out[m++] = *p;
-        if ((pd >= 0) != (qd >= 0)) {
-            int64_t t = (pd << 16) / (pd - qd);
-            vrec r;
-            r.x = (int32_t)(p->x + (((int64_t)q->x - p->x) * t >> 16));
-            r.y = (int32_t)(p->y + (((int64_t)q->y - p->y) * t >> 16));
-            r.z = (int32_t)(p->z + (((int64_t)q->z - p->z) * t >> 16));
-            r.sx = NOT_PROJ;
-            out[m++] = r;
-        }
-    }
-    return m;
-}
-
+/* ------------------------------------------------------------------ 3D clipping
+ * Frustum planes are  y <= z (top, clip bit 1), -y <= z (bottom, 2), -x <= z (left, 4),
+ * x <= z (right, 8), in 16.16 view space scaled by the guard-band shifts (e024/e026, with
+ * e028/e029 = shift z right instead of x/y).  Everything below follows the original's integer
+ * arithmetic, including its truncations and the divide-overflow retry of the INT 0 handler. */
 extern int16_t g_clip_shift[2], g_clip_dir[2]; /* e024/e028 (x), e026/e029 (y) */
 
+/* temp vertex list record at DS:0aa2 (16 bytes): +c source vertex, +e new-vertex flag */
+typedef struct {
+    int32_t x, y, z;
+    int16_t src;
+    uint8_t isnew, pad;
+} trec;
+
+#define TMAX 128
+static trec g_t[TMAX + 8];
+
+static inline int32_t neg32(int32_t v) { return (int32_t)(0u - (uint32_t)v); }
+static inline int32_t shl32(int32_t v, int n) { return (int32_t)((uint32_t)v << n); }
+static inline int16_t sar16(int16_t v, int n) { n &= 31; return (int16_t)(v >> (n > 15 ? 15 : n)); }
+static inline int16_t shl16(int16_t v, int n) { n &= 31; return n > 15 ? 0 : (int16_t)((uint16_t)v << n); }
+/* hi word rounded by bit 15 of the fraction (cmp byte [+1],0; inc  /  shl lo; adc hi,0) */
+static inline int16_t rnd(int32_t v) { return (int16_t)(hi(v) + (((uint32_t)v >> 15) & 1)); }
+static inline int32_t *tc(trec *r, int axis) { return axis ? &r->y : &r->x; }
+
+/* idiv dx:ax / bx; the div-0 handler 81c8 flags an overflow, the caller halves the numerator */
+static int16_t idiv_retry(int32_t num, int16_t d)
+{
+    if (!d) return 0; /* unreachable for crossing edges (the original would hang) */
+    for (;;) {
+        int32_t q = num / d;
+        if (q >= -32768 && q <= 32767) return (int16_t)q;
+        num >>= 1;
+    }
+}
+
+/* 16-bit edge intersections 9000 (y<=z), 9205 (-y<=z), 940c (-x<=z), 95c4 (x<=z):
+ * plane s*c = z, c = x (axis 0) or y (axis 1); p = previous, c = current, o = output slot. */
+static void edge16(int p, int c, int o, int axis, int s)
+{
+    trec P = g_t[p], C = g_t[c];
+    bool flag = false; /* 7ac (y planes only): both ends on the opposite plane -> y = z = 0 */
+    if (axis) {
+        int32_t py = s > 0 ? neg32(P.y) : P.y, cy = s > 0 ? neg32(C.y) : C.y;
+        flag = py == P.z && cy == C.z;
+    }
+    int16_t Pc[3] = {rnd(P.x), rnd(P.y), rnd(P.z)}, Cc[3] = {rnd(C.x), rnd(C.y), rnd(C.z)};
+    int32_t pd = (int32_t)Pc[2] - s * (int32_t)Pc[axis], cd = (int32_t)Cc[2] - s * (int32_t)Cc[axis];
+    int32_t num = shl32(pd, 12), den = pd - cd;
+    trec *O = &g_t[o];
+    if (!den) {
+        int32_t q = s > 0 ? *tc(&P, axis) : neg32(*tc(&P, axis));
+        bool useC;
+        if (hi(q) != hi(P.z)) useC = hi(q) < hi(P.z);
+        else if ((int16_t)q <= (int16_t)P.z) useC = true; /* signed compare of the low words */
+        else useC = (int16_t)(s > 0 ? Pc[axis] : -Pc[axis]) > Pc[2];
+        *O = useC ? C : P;
+    } else {
+        bool neg = den < 0;
+        uint32_t m = neg ? (uint32_t)-den : (uint32_t)den;
+        while (m >= 0x8000) { num >>= 1; m >>= 1; }
+        int16_t t = idiv_retry(num, (int16_t)(neg ? -(int32_t)m : (int32_t)m));
+#define LERP(k) ((int32_t)(((uint32_t)((int32_t)(int16_t)(Cc[k] - Pc[k]) * t) << 4) + ((uint32_t)(uint16_t)Pc[k] << 16)))
+        if (axis) {
+            O->x = LERP(0);
+            O->y = LERP(1);
+            O->z = s > 0 ? O->y : neg32(O->y);
+        } else {
+            O->z = LERP(2);
+            O->x = s > 0 ? O->z : neg32(O->z);
+            O->y = LERP(1);
+        }
+#undef LERP
+    }
+    O->isnew = 1;
+    if (flag) O->y = O->z = 0;
+}
+
+/* 32-bit bisection a5f5 (y<=z), a748 (-y<=z), a8b0 (-x<=z), aa17 (x<=z); out may alias p/c */
+static void bisect(const int32_t *p, const int32_t *c, int32_t *out, int axis, int s)
+{
+    int32_t in[3], ot[3], M[3] = {0, 0, 0};
+    int32_t pc = s > 0 ? p[axis] : neg32(p[axis]);
+    const int32_t *a = p, *b = c;
+    if (pc > p[2]) { a = c; b = p; }
+    memcpy(in, a, sizeof in);
+    memcpy(ot, b, sizeof ot);
+    for (int it = 0; it < 32; it++) {
+        for (int k = 0; k < 3; k++) {
+            int64_t sum = (int64_t)in[k] + ot[k];
+            M[k] = (sum > INT32_MAX || sum < INT32_MIN) ? (int32_t)((uint32_t)(in[k] >> 1) + (uint32_t)(ot[k] >> 1))
+                                                        : (int32_t)(sum >> 1);
+        }
+        int32_t mc = s > 0 ? M[axis] : neg32(M[axis]);
+        if (mc == M[2]) break;
+        memcpy(mc > M[2] ? ot : in, M, sizeof M);
+    }
+    if (s > 0) {
+        if (M[2] < M[axis]) M[axis] = M[2];
+    } else if (neg32(M[2]) > M[axis]) M[axis] = neg32(M[2]);
+    memcpy(out, M, sizeof M);
+}
+
+/* long-projection wrappers 463e/4718 (y: 16-bit routine unless the ends straddle z = 0),
+ * 47e8/482e (x: always bisection) */
+static void edge(int p, int c, int o, int axis, int s)
+{
+    if (!g_r.long_proj) { edge16(p, c, o, axis, s); return; }
+    trec *P = &g_t[p], *C = &g_t[c], *O = &g_t[o];
+    bool flag = false;
+    if (axis) {
+        if ((P->z < 0) == (C->z < 0)) { edge16(p, c, o, axis, s); return; }
+        int32_t py = s > 0 ? neg32(P->y) : P->y, cy = s > 0 ? neg32(C->y) : C->y;
+        flag = py == P->z && cy == C->z;
+    }
+    int32_t pp[3] = {P->x, P->y, P->z}, cc[3] = {C->x, C->y, C->z}, oo[3];
+    bisect(pp, cc, oo, axis, s);
+    O->x = oo[0];
+    O->y = oo[1];
+    O->z = oo[2];
+    O->isnew = 1;
+    if (flag) O->y = O->z = 0;
+}
+
+/* in-place Sutherland-Hodgman b37e (y<=z) / b498 (-y<=z) / b5c7 (-x<=z) / b6f3 (x<=z) on
+ * g_t[0..n): bx = write slot, di = current, si = previous; an entering edge with no free slot
+ * shifts the rest of the list up one record.  Returns the new count. */
+static int clip_list(int n, int axis, int s)
+{
+    int bx = 0, di = 0, si = n - 1, dx = n;
+#define INSIDE(i) ((s > 0 ? *tc(&g_t[i], axis) : neg32(*tc(&g_t[i], axis))) <= g_t[i].z)
+#define MAKEROOM()                                                                  \
+    do {                                                                            \
+        if (bx == di) {                                                             \
+            if (bx + dx + 1 > TMAX) return 0;                                       \
+            memmove(&g_t[bx + 1], &g_t[bx], (size_t)dx * sizeof(trec));             \
+            if (si > di) si++;                                                      \
+            di++;                                                                   \
+        }                                                                           \
+    } while (0)
+    while (dx) {
+        if (INSIDE(di)) {
+            if (INSIDE(si)) {
+                if (bx < di) g_t[bx] = g_t[di];
+                bx++;
+            } else {
+                MAKEROOM();
+                edge(si, di, bx, axis, s);
+                bx++;
+                if (bx < di) g_t[bx] = g_t[di];
+                bx++;
+            }
+        } else if (INSIDE(si)) {
+            MAKEROOM();
+            edge(si, di, bx, axis, s);
+            bx++;
+        }
+        si = di;
+        di++;
+        dx--;
+    }
+#undef INSIDE
+#undef MAKEROOM
+    return bx;
+}
+
+static void tshift(int n, int sh, int dir, bool left)
+{
+    for (int i = 0; i < n; i++) {
+        trec *t = &g_t[i];
+        if (dir) t->z = left ? shl32(t->z, sh) : t->z >> sh;
+        else {
+            t->x = left ? shl32(t->x, sh) : t->x >> sh;
+            t->y = left ? shl32(t->y, sh) : t->y >> sh;
+        }
+    }
+}
+
+static void fill(int fi, const int *pts, int n)
+{
+    rs_fill_polygon(&g_r.rs, pts, n, cw_of(fi));
+    g_r.faces++;
+}
+
+/* draw_polygon: 9e14 unclipped, 9e55..a356 clipped (drec.clip != 0) */
 static void draw_polygon(int fi)
 {
     uint32_t f = g_m->face_at[fi];
     int n = exe_u8(f + 6);
-    int pts[64];
+    int pts[2 * TMAX];
     if (n > 30) return;
-    uint8_t clip = g_rec->clip;
-    bool need = false;
-    if (clip & 3)
-        for (int i = 0; i < n && !need; i++)
-            if (!y_inside(&g_v[exe_u8(f + 7 + i)], g_clip_shift[1], g_clip_dir[1])) need = true;
-    vrec a[64], b[64], *cur = a;
-    int m = n;
+    int idx[32];
     for (int i = 0; i < n; i++) {
-        int vi = exe_u8(f + 7 + i);
-        if (vi >= g_m->nv) return;
-        a[i] = *pv(vi);
+        idx[i] = exe_u8(f + 7 + i);
+        if (idx[i] >= g_m->nv) return;
     }
-    if (need) {
-        int sh = g_clip_shift[1], dir = g_clip_dir[1];
-        if (clip & 1) { m = clip_plane(cur, m, cur == a ? b : a, 1, 1, sh, dir); cur = cur == a ? b : a; }
-        if (m > 0 && (clip & 2)) { m = clip_plane(cur, m, cur == a ? b : a, 1, -1, sh, dir); cur = cur == a ? b : a; }
-        if (m <= 0) return;
+    uint8_t clip = g_rec->clip;
+    int ysh = g_clip_shift[1], ydir = g_clip_dir[1], xsh = g_clip_shift[0], xdir = g_clip_dir[0];
+    bool need = false;
+    if (clip)
+        for (int i = 0; i < n && !need; i++) { /* 9e55: any vertex outside |y| <= z ? */
+            const vrec *v = &g_v[idx[i]];
+            int32_t ay = v->y < 0 ? neg32(v->y) : v->y, z = v->z;
+            if (ysh && ydir) z >>= ysh;
+            else if (ysh) ay >>= ysh;
+            need = ay > z;
+        }
+    if (!need) { /* 9e14: project and draw; a polygon inside the y planes is never x-clipped */
+        for (int i = 0; i < n; i++) {
+            vrec *v = pv(idx[i]);
+            pts[2 * i] = v->sx;
+            pts[2 * i + 1] = v->sy;
+        }
+        fill(fi, pts, n);
+        return;
     }
-    bool safe = true;
-    for (int i = 0; i < m; i++) {
-        vrec *v = &cur[i];
-        int16_t zh = hi(v->z);
-        if (v->z >= (1 << 24)) continue;
-        int16_t xs = (int16_t)(v->x >> 24), ys = (int16_t)(v->y >> 24);
-        if (!(v->z > 0 && abs(xs) <= zh && abs(ys) <= zh)) safe = false;
+    for (int i = 0; i < n; i++) { /* 9f00: temp list, scaled by the y guard-band shift */
+        const vrec *v = &g_v[idx[i]];
+        trec *t = &g_t[i];
+        t->x = v->x;
+        t->y = v->y;
+        t->z = v->z;
+        t->src = (int16_t)idx[i];
+        t->isnew = 0;
     }
-    if (!safe && (clip & 0xc)) {
-        /* bit 4 left plane; bit 8 calls the left-plane clipper again (original bug) */
-        int sh = g_clip_shift[0], dir = g_clip_dir[0];
-        if (clip & 4) { m = clip_plane(cur, m, cur == a ? b : a, 0, -1, sh, dir); cur = cur == a ? b : a; }
-        if (m > 0 && (clip & 8)) { m = clip_plane(cur, m, cur == a ? b : a, 0, -1, sh, dir); cur = cur == a ? b : a; }
-        if (m <= 0) return;
+    if (ysh) tshift(n, ysh, ydir, false);
+    switch (clip & 3) { /* 9feb */
+    case 1: n = clip_list(n, 1, 1); break;
+    case 2: n = clip_list(n, 1, -1); break;
+    case 3: /* order picked by hi(y) of vertex 0 and hi(x) (sic) of vertex 1: [aa8], [ab4] */
+        if (hi(g_t[0].y) >= 0 && hi(g_t[1].x) >= 0) {
+            n = clip_list(n, 1, 1);
+            if (n > 0) n = clip_list(n, 1, -1);
+        } else {
+            n = clip_list(n, 1, -1);
+            if (n > 0) n = clip_list(n, 1, 1);
+        }
+        break;
     }
-    for (int i = 0; i < m; i++) {
-        if (cur[i].sx == NOT_PROJ) project(&cur[i]);
-        pts[2 * i] = cur[i].sx;
-        pts[2 * i + 1] = cur[i].sy;
+    if (n <= 0) return;
+    if (ysh) /* a106: new vertices are scaled back, originals restored from their source */
+        for (int i = 0; i < n; i++) {
+            trec *t = &g_t[i];
+            if (t->isnew) {
+                if (ydir) t->z = shl32(t->z, ysh);
+                else {
+                    t->x = shl32(t->x, ysh);
+                    t->y = shl32(t->y, ysh);
+                }
+            } else {
+                const vrec *v = &g_v[t->src];
+                t->x = v->x;
+                t->y = v->y;
+                t->z = v->z;
+            }
+        }
+    bool safe = true; /* a193: |x>>24|, |y>>24| <= z>>16 for every vertex */
+    for (int i = 0; i < n && safe; i++) {
+        const trec *t = &g_t[i];
+        int8_t zt = (int8_t)(t->z >> 24);
+        if (zt > 0) continue;
+        if (zt < 0 || t->z == 0) { safe = false; break; }
+        int16_t zh = hi(t->z);
+        int8_t xb = (int8_t)(t->x >> 24), yb = (int8_t)(t->y >> 24);
+        int ax = (uint8_t)(xb < 0 ? -xb : xb), ay = (uint8_t)(yb < 0 ? -yb : yb);
+        if (zh < ax || zh < ay) safe = false;
     }
-    rs_fill_polygon(&g_r.rs, pts, m, cw_of(fi));
-    g_r.faces++;
+    if (!safe) { /* a1d1 */
+        if (xsh) tshift(n, xsh, xdir, false);
+        if (clip & 4) {
+            n = clip_list(n, 0, -1);
+            if (n <= 0) return;
+        }
+        if (clip & 8) { /* the original calls the left-plane clipper b5c7 again, never b6f3 */
+            n = clip_list(n, 0, -1);
+            if (n <= 0) return;
+        }
+        if (xsh) tshift(n, xsh, xdir, true); /* all vertices: originals keep the lost low bits */
+    }
+    for (int i = 0; i < n; i++) { /* a2ef */
+        trec *t = &g_t[i];
+        vrec tv = {t->x, t->y, t->z, NOT_PROJ, 0};
+        if (t->isnew) project(&tv);
+        else {
+            vrec *s = &g_v[t->src];
+            if (s->sx != NOT_PROJ) tv = *s;
+            else {
+                project(&tv);
+                s->sx = tv.sx;
+                s->sy = tv.sy;
+            }
+        }
+        pts[2 * i] = tv.sx;
+        pts[2 * i + 1] = tv.sy;
+    }
+    fill(fi, pts, n);
 }
 
+/* maybe_clip_line 7110: 16-bit integer coordinates, y planes only (x is left to the 2D line
+ * clipper); returns -1 = reject, bit 0/1 = end 0/1 replaced by oa/ob */
+static int16_t lerp_line(int16_t p, int16_t c, int16_t t)
+{
+    int32_t prod = (int32_t)(int16_t)(c - p) * t;
+    return (int16_t)((int16_t)(prod >> 12) + ((prod >> 11) & 1) + p);
+}
+
+static int16_t clip_line16(const vrec *v0, const vrec *v1, vrec *oa, vrec *ob)
+{
+    int ysh = g_clip_shift[1], ydir = g_clip_dir[1];
+    int16_t A[3] = {rnd(v0->x), rnd(v0->y), rnd(v0->z)}, B[3] = {rnd(v1->x), rnd(v1->y), rnd(v1->z)};
+    if (ysh) {
+        if (ydir) {
+            A[2] = sar16(A[2], ysh);
+            B[2] = sar16(B[2], ysh);
+        } else
+            for (int k = 0; k < 2; k++) {
+                A[k] = sar16(A[k], ysh);
+                B[k] = sar16(B[k], ysh);
+            }
+    }
+    uint16_t flags = 0;
+    for (int iter = 8; iter; iter--) {
+        int ca = (A[1] > A[2] ? 1 : 0) | (A[1] < (int16_t)-A[2] ? 2 : 0);
+        int cb = (B[1] > B[2] ? 1 : 0) | (B[1] < (int16_t)-B[2] ? 2 : 0);
+        if (ca & cb) { flags = 0xffff; break; }
+        if (!(ca | cb)) break;
+        int16_t *P, *C;
+        int s;
+        if (ca) { P = A; C = B; s = (ca & 1) ? 1 : -1; flags |= 1; }
+        else { P = B; C = A; s = (cb & 1) ? 1 : -1; flags |= 2; }
+        int32_t pd = (int32_t)P[2] - s * (int32_t)P[1], cd = (int32_t)C[2] - s * (int32_t)C[1];
+        int32_t num = shl32(pd, 12), den = pd - cd;
+        uint32_t m = den < 0 ? (uint32_t)-den : (uint32_t)den;
+        while (m >= 0x8000) { num >>= 1; den >>= 1; m >>= 1; } /* signed den: sar, not |den| */
+        int16_t t = idiv_retry(num, (int16_t)den);
+        P[0] = lerp_line(P[0], C[0], t);
+        P[1] = lerp_line(P[1], C[1], t);
+        P[2] = s > 0 ? P[1] : (int16_t)-P[1];
+    }
+    int16_t *src[2] = {A, B};
+    vrec *dst[2] = {oa, ob};
+    for (int e = 0; e < 2; e++) {
+        if (!(flags & (1 << e))) continue;
+        int16_t *p = src[e];
+        int16_t x = p[0], y = p[1], z = p[2];
+        if (ydir) z = shl16(z, ysh);
+        else {
+            x = shl16(x, ysh);
+            y = shl16(y, ysh);
+        }
+        dst[e]->x = (int32_t)((uint32_t)(uint16_t)x << 16);
+        dst[e]->y = (int32_t)((uint32_t)(uint16_t)y << 16);
+        dst[e]->z = (int32_t)((uint32_t)(uint16_t)z << 16);
+    }
+    return (int16_t)flags;
+}
+
+/* maybe_clip_line 8c12: 32-bit (long projection), bisection a5f5/a748, at most 8 steps */
+static int16_t clip_line32(const vrec *v0, const vrec *v1, vrec *oa, vrec *ob)
+{
+    int ysh = g_clip_shift[1] & 0xff, ydir = g_clip_dir[1];
+    int32_t A[3] = {v0->x, v0->y, v0->z}, B[3] = {v1->x, v1->y, v1->z};
+    for (int k = 0; k < 3; k++)
+        if ((k == 2) == (ydir != 0)) {
+            A[k] >>= ysh;
+            B[k] >>= ysh;
+        }
+    int16_t flags = 0, res;
+    for (int iter = 0;;) {
+        int ca = (A[1] > A[2] ? 1 : 0) | (neg32(A[2]) > A[1] ? 2 : 0);
+        int cb = (B[1] > B[2] ? 1 : 0) | (neg32(B[2]) > B[1] ? 2 : 0);
+        if (ca & cb) { res = -1; break; }
+        if (!ca && !cb) { res = flags; break; }
+        if (ca) { flags |= 1; bisect(A, B, A, 1, (ca & 1) ? 1 : -1); }
+        else { flags |= 2; bisect(A, B, B, 1, (cb & 1) ? 1 : -1); }
+        if (++iter >= 8) { res = flags; break; }
+    }
+    for (int k = 0; k < 3; k++) /* 1000:05c8 long shl */
+        if ((k == 2) == (ydir != 0)) {
+            A[k] = shl32(A[k], ysh);
+            B[k] = shl32(B[k], ysh);
+        }
+    if (res & 1) { oa->x = A[0]; oa->y = A[1]; oa->z = A[2]; }
+    if (res & 2) { ob->x = B[0]; ob->y = B[1]; ob->z = B[2]; }
+    return res;
+}
+
+/* draw_line a365 */
 static void draw_line(int fi)
 {
     uint32_t f = g_m->face_at[fi];
     int i0 = exe_u8(f + 5), i1 = exe_u8(f + 6);
     if (i0 >= g_m->nv || i1 >= g_m->nv) return;
-    vrec p = g_v[i0], q = g_v[i1];
-    const int32_t zn = 1 << 16; /* near plane z = 1 */
-    if (p.z < zn && q.z < zn) return;
-    if (p.z < zn || q.z < zn) {
-        vrec *a = p.z < zn ? &p : &q, *b = p.z < zn ? &q : &p;
-        int64_t t = ((int64_t)(zn - a->z) << 16) / ((int64_t)b->z - a->z);
-        a->x = (int32_t)(a->x + (((int64_t)b->x - a->x) * t >> 16));
-        a->y = (int32_t)(a->y + (((int64_t)b->y - a->y) * t >> 16));
-        a->z = zn;
+    vrec p, q;
+    if (!g_rec->clip) {
+        p = *pv(i0);
+        q = *pv(i1);
+    } else {
+        vrec oa = {0, 0, 0, NOT_PROJ, 0}, ob = oa;
+        int16_t r = g_r.long_proj ? clip_line32(&g_v[i0], &g_v[i1], &oa, &ob)
+                                  : clip_line16(&g_v[i0], &g_v[i1], &oa, &ob);
+        if (r < 0) return;
+        if (r & 1) { project(&oa); p = oa; }
+        else p = *pv(i0);
+        if (r & 2) { project(&ob); q = ob; }
+        else q = *pv(i1);
     }
-    project(&p);
-    project(&q);
+    if (getenv("RDEBUG"))
+        fprintf(stderr, "  line %d: (%d,%d,%d)->(%d,%d) (%d,%d,%d)->(%d,%d) cw %04x\n", fi, hi(g_v[i0].x), hi(g_v[i0].y), hi(g_v[i0].z), p.sx, p.sy,
+                hi(g_v[i1].x), hi(g_v[i1].y), hi(g_v[i1].z), q.sx, q.sy, cw_of(fi));
     rs_line(&g_r.rs, p.sx, p.sy, q.sx, q.sy, cw_of(fi));
     g_r.faces++;
 }
