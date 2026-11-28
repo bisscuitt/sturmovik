@@ -931,8 +931,8 @@ static bool handle_key(game_t *g, int k)
         sound_camera(); /* sfx_18 */
         return true;
     case 'C': eject(g); return true;
-    case ',': if (g->terrain_detail < 9) g->terrain_detail++; return true;
-    case '.': if (g->terrain_detail > 0) g->terrain_detail--; return true;
+    case ',': if (g->rwr_range < 9) g->rwr_range++; return true;
+    case '.': if (g->rwr_range > 0) g->rwr_range--; return true;
     case '+': case '=': case 0x4e00: zoom_in(g); return true;
     case '-': case '_': case 0x4a00: zoom_out(g); return true;
     case '/': case 0x4c00: /* recentre the stick (keypad 5) */
@@ -1034,6 +1034,7 @@ static void draw_frame(game_t *g)
     if (g->draw_cockpit) {
         g->viewport[0] = 0, g->viewport[1] = 0, g->viewport[2] = 320, g->viewport[3] = 131; /* DS:2d72 */
         cockpit_frame_begin(g);
+        if (!g->draw_cockpit_prev) game_clock_resync(); /* 1068:12c0 */
     } else {
         g->viewport[0] = 0, g->viewport[1] = 0, g->viewport[2] = SCREEN_W, g->viewport[3] = SCREEN_H - 1;
     }
@@ -1055,6 +1056,10 @@ static void draw_frame(game_t *g)
     if (hidden) hidden->flags = saved;
     hud_draw(g);
     if (g->draw_cockpit) cockpit_frame_end(g);
+    else if (g->draw_cockpit_prev) { /* 1068:13de: panel just went off, blank the last row */
+        gfx_reset_clip();
+        gfx_hline(0, SCREEN_W - 1, SCREEN_H - 1, 0);
+    }
 }
 
 static void game_setup(game_t *g, framebuffer *fb)
@@ -1103,7 +1108,7 @@ bool game_run(framebuffer *fb)
     g->panel_on = true;
     g->zoom = 7;
     g->draw_cockpit = false;
-    g->terrain_detail = 9;
+    g->rwr_range = 9;
     g->look_pitch = g->look_yaw = 0;
     mission_apply_loadout(g_career.p.hardpoints, true); /* apply_loadout(1) 1068:0336 */
     cockpit_load(g);

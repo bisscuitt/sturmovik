@@ -467,7 +467,7 @@ static bool project(const robj *o, int *px, int *py) /* bc9d */
     int x = (int16_t)((o->x - p->x) >> 8), z = (int16_t)((o->z - p->z) >> 8);
     int ang = (int)(uint16_t)fx_angle_norm(-p->yaw);
     rs_rotate2d(ang, 0, 0, &x, &z);
-    int sh = s_g->terrain_detail & 0x1f;
+    int sh = s_g->rwr_range & 0x1f;
     *px = (int16_t)((int16_t)x >> sh) + s_ccx;
     *py = (int16_t)(-((int16_t)z >> sh)) + s_ccy;
     *px = (int16_t)*px, *py = (int16_t)*py;
@@ -571,7 +571,7 @@ static void rwr_scope(display *d) /* maybe_draw_terrain 1068:bf2b */
     rworld *w = &s_g->world;
     const robj *p = s_g->player;
     s_ccx = d->cx, s_ccy = d->cy;
-    int sh = s_g->terrain_detail;
+    int sh = s_g->rwr_range;
     int32_t r = (int32_t)((uint16_t)(d->w + d->h)) << 8;
     for (int k = 1; k < sh; k++) r <<= 1;
     s_rng = r;

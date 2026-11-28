@@ -67,7 +67,7 @@ typedef struct {
     int16_t look_yaw, look_pitch; /* DS:d967 / d96d (pan with shift/ctrl-arrows or non-keyboard control) */
     int32_t overhead_alt;    /* DS:b268 (F9 altitude, units) */
     int16_t orbit_yaw;       /* DS:015a */
-    int terrain_detail;      /* DS:e2f9 0..9 (, and .) */
+    int rwr_range;           /* DS:e2f9 0..9: RWR scope range shift (, and .), cockpit only */
     int16_t viewport[4];     /* DS:b26e..b274: x, y, w, h of the 3D view (gfx_set_clip) */
     rcamera cam;             /* DS:cd8a.. position, cd96.. angles, zoom */
     /* --- targeting (weapons stage) --- */
