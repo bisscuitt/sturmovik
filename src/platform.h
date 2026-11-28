@@ -22,6 +22,15 @@ bool plat_poll(int *key_out); /* false when quit requested; *key_out = SDL keyco
  * scancode<<8 for extended keys (0x4800 Up, 0x5000 Down, 0x4b00 Left, 0x4d00 Right, 0x4900 PgUp,
  * 0x5100 PgDn, 0x4700 Home, 0x4f00 End, 0x4a00 keypad -, 0x4e00 keypad +). 0 = none. */
 bool plat_poll_dos(int *key_out);
+/* In-flight keyboard (kbd_get_key_nowait 2cc5:000b): F1..F10 and the cursor/keypad block
+ * (PC scancodes 0x3b..0x53) give scancode<<8 | (ctrl ? 1 : shift ? 2 : 0); other keys their ASCII
+ * code (shift applied, ctrl-letter = 1..26). Key repeats are delivered like the typematic
+ * repeat the original's INT 9 handler sees. Gamepad buttons arrive as keys too (see
+ * platform_sdl.c). 0 = none pending. Returns false when quit was requested. */
+bool plat_poll_game(int *key_out);
+/* first connected gamepad (or joystick): left stick x/y in -32768..32767 (y positive = down /
+ * stick pulled back... SDL convention: positive = down). False if none is connected. */
+bool plat_pad_axes(int *x, int *y);
 uint64_t plat_ticks_ms(void);
 void plat_delay(uint32_t ms);
 int plat_screenshot(const framebuffer *fb, const char *png_or_ppm_path);

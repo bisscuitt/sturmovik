@@ -160,13 +160,13 @@
 1068:ba09	hud_draw_stick_cursor	stick pos DS:d95c/d95e (not for joystick)
 1068:ba58	draw_compass_tape	"nesw"
 1068:bbab	hud_draw_number_tape	
-1068:bf2b	maybe_draw_terrain	terrain/horizon with detail DS:e2f9 (, . keys)
+1068:bf2b	rwr_scope	RWR scope display (not terrain): range shift DS:e2f9 (, . keys), contacts DS:e231
 1068:c06a	load_pic_file	load .pic/.msk via EALIB (2ea2:0820) + decode
 1068:c16f	zoom_in	key + / = / keypad+: DS:cd9c++ (max 12)
 1068:c17b	zoom_out	key - / _ / keypad-: DS:cd9c-- (min 6, 5 in map view)
 1068:c195	load_cockpit_pic	cp_frg.pic/cp_frg2/cp_frg4 by video mode
 1068:c1f6	cockpit_reload	
-1068:c3e3	draw_cockpit_display	cockpit screen with its own 3D render + compass
+1068:c3e3	draw_cockpit_display	display update (period >> DS:e609): RWR scope, attitude ball (render_view, analytic horizon) or compass tape on the back page, bezel mask, gfx_present of its rectangle
 1068:c6aa	cockpit_load	load "misc", cmp_frg.msk, cockpit pics, gauges
 1068:c759	cockpit_free	
 1068:c792	cockpit_reset	
@@ -964,7 +964,7 @@ DS:e064	g_codegen_ok
 DS:e201	g_weapon_station	selected station; DS:e1eb[] defs, DS:e203[] counts, DS:e1e9 n stations, DS:e1e5 cur def
 DS:e22f	g_flares	
 DS:e230	g_chaff	
-DS:e2f9	g_terrain_detail	0..9 (, .)
+DS:e2f9	g_rwr_range	RWR scope range shift 0..9 (, . keys; 9 at start); not a terrain detail
 DS:e345	g_ai_wake_list	brain list sorted by wake time
 DS:e378	g_ai_cur	working copy of current AI brain
 DS:e3a3	g_mission_result	4 crashed, 5 died of wounds, >2 = dead
@@ -1081,3 +1081,126 @@ DS:e619	g_kills_a	kill counter (projectile_detonate); medal 8 needs >= 6
 DS:e61b	g_kills_b	second kill counter; medal 4 needs a+b >= 6
 DS:e7fd	g_superior_perf	medal 1 (superior performance); also needed for medal 0x10
 DS:e60a	g_player_detected	set by player_detection_update; enables the bail-out roll in evaluate_mission_end
+1068:df74	eject_rotate_vel	FUN_1068_df74: rotate a body velocity (x,y,z words) by the object's attitude (matrix_from_angles + matrix_mul_vec)
+1068:dfed	eject_place_object	FUN_1068_dfed: object at player + R*(0,20,0) with the player's angles, active, tracked
+1068:e4bc	eject_vel_approach3	FUN_1068_e4bc: e4dd on the x, y, z velocity records
+1068:e4dd	vel_rec_approach	FUN_1068_e4dd: {cur,target,rate}: cur moves toward target by rate*dt/256 (min 1)
+1068:e534	vel_rec_move	FUN_1068_e534: object pos += cur*dt/16 per axis
+1068:2c9e	angle_approach_thunk	FUN_1068_2c9e -> 2cb1
+1068:2cb1	angle_approach	FUN_1068_2cb1(step, target, cur): turn cur toward target the short way by at most step
+DS:0e86	g_waypoint_reached	waypoint_reached_check: player within 0x7d000 raw (XZ) of the current waypoint
+DS:e449	g_waypoint_check_time	clock_sec of the last waypoint check (every 3 s)
+DS:ba6e	g_eject_active	ejection seat/canopy in flight (eject_objects_hide clears)
+DS:ba70	g_eject_chute_ok	chute opens (eject arg: fate != 5)
+DS:ba71	g_eject_seat_obj	seat object (desc 0xaa2e, chute stages 0xac6c/0xacb6/0xad00); camera subject after shift-C
+DS:ba75	g_eject_canopy_obj	canopy object (desc 0x527c)
+DS:ba77	g_eject_seat_vel	3 x {cur, target, rate} seat velocity records
+DS:ba9b	g_eject_canopy_vel	3 x {cur, target, rate} canopy velocity records
+DS:baaf	g_eject_phase	0 seat, 1 falling (chute allowed), 2/3 chute opening, 4 chute open
+DS:bab0	g_eject_timer	clock_sec of the next eject phase step
+DS:015a	g_orbit_yaw	view 5 (circling) camera yaw, += 0x28 per frame
+DS:e601	g_clock_last_ticks	u32 DS:e605 at the last game_clock_tick / resync
+32e6:04b4	collide_heightmap_3pt	heightmap_sample at p0, the midpoint, p1 (carry = hit)
+32e6:04f8	collide_rotate_points	rotate2d(-heading) of p0/p1 (x, z) about DS:0106
+32e6:0a73	collide_ground_plane	segment vs y = 0; hit point -> DS:e6be
+32e6:0b7d	collide_test_leaf	objects of a quadtree leaf (far list) against the segment
+32e6:0c3a	collide_test_chain	object chain (+4) against the segment, recursing into groups
+32e6:0ceb	collide_grid_lookup	quadtree descent by hi16 x/z (unsigned), DS = grid seg
+32e6:0d11	collide_grid_build	quadtree node over (x0, z0, x1, z1) hi16 units, recursive
+1068:7c52	nearest_airfield_dist	min runway_box_dist from the player over DS:e468[DS:b4c8]
+DS:e696	g_collide_grid_1000	quadtree segment for objects with flag 0x1000
+DS:e698	g_collide_grid_0100	quadtree segment for objects with flag 0x100
+DS:e69e	g_collide_mask	flag mask (build: any bit; query: mask|1, all bits)
+1068:b11b	hud_free	-> gunsight_free b8c5 (bullet.pic / bulletm.msk)
+1068:b7f9	hud_message_clear	DS:b84c[0] = 0 (hud_init)
+1068:b8de	gunsight_add_hole	windscreen hit: random hole (+ maybe a 2nd) in DS:b88a/b882[DS:b880], at most 2
+1068:bb9e	hud_tape_step	AX >= 200 ? 50 : 10 (number tape step)
+1068:d854	obj_altitude_m	(min(obj+0xb, 30000) + desc+0x35, >= 0) * 3048/10000: HUD altitude in metres
+DS:e6db	g_hud_text_bg	HUD text background colour (0xffff = none, MCGA)
+DS:e6e5	g_look_dirty	1 = draw_hud recomputes the look marker (start, after menu, set_view_mode)
+DS:e6e6	g_hud_obj	far ptr: object the HUD shows (= player DS:011c)
+DS:e6df	g_hit_prob	target hit probability 0..100 (-1 none), sizes the lock bracket
+DS:e7e5	g_dmg_hud	HUD damage: > 1 switches the HUD off
+DS:b82e	g_hud_layout	12 words copied from DS:2524 (panel) / DS:250c (no panel) by draw_hud
+DS:250c	k_hud_layout_full	HUD layout without the panel (4,1,316,1,4,198,316,198,1,198,4,316)
+DS:2524	k_hud_layout_panel	HUD layout with the panel (4,1,316,1,16,100,304,100,1,100,4,316)
+DS:253c	k_hud_tod_color	u8[5] HUD colour per time of day (4, 0e, 0e, 0e, 0e)
+DS:b846	g_hud_msg_until	s32 clock when the HUD message expires
+DS:b84a	g_hud_msg_x	x of the HUD message (160 - 2*len)
+DS:b880	g_hole_count	windscreen bullet holes (0..2)
+DS:b88a	g_hole1	[2] {x, y} first holes (sprite at bullet.pic x 0)
+DS:b882	g_hole2	[2] {x, y} second holes (bullet.pic x 48; x 0 = none)
+DS:b892	g_bullet_mask	segment of the expanded bulletm.msk
+DS:2598	g_bullet_bm	bitmap descriptor of bullet.pic
+DS:25a6	g_compass_label	2-digit compass label, incremented per 10 deg
+DS:25b9	g_tape_top	number tape: y of the top tick
+DS:25bb	g_tape_bottom	number tape: y where the scale line ends
+DS:1efc	k_weapon_names	{u16 def, u16 name}[] (0-terminated); def 0 -> DS:1ef0 "* DAMAGED *"
+1068:17a2	gauge_init	needle gauge struct (0x5e bytes): rect, centre, colour, range, needle, background save, period (random(period) start)
+1068:1875	gauge_free	
+1068:1888	gauge_draw_needles	gfx_line centre -> tip per needle
+1068:18e9	gauge_needle_box	bounding box of the needles (+0x20)
+1068:1953	gauge_restore_bg	blit the saved background over the old needle box
+1068:1985	gauge_flip_copy	page-flip modes only: copy the gauge to the other page
+1068:19f0	gauge_update	every period >> DS:e609 ticks: needle moved (or drum callback) -> redraw on page 0
+1068:1c54	altimeter_drum	"%03u" of DS:b2c2 (hundreds of metres) in 4x6 text, fg 7 bg 8, below the altimeter
+1068:1cd3	gauge_swap_rects	page-flip modes only
+1068:1cf6	gauge_break	damage: gauge +0x45 = 1 (broken glass picture), sfx_0e
+1068:1d16	gauges_break_all	
+1068:1d2f	gauges_init	VSI DS:e187 (48,165), altimeter DS:e0cb (112,160), airspeed DS:e06d (160,154)
+1068:1e6e	gauge_invalidate	tip x = 10000 (forces a redraw), timer = now
+1068:1e90	gauges_reset	DS:b2c2 = 0xffff + gauge_invalidate x3
+1068:1eac	gauges_free	
+1068:1ec2	gauge_range	abs(v) above +0x46 selects scale 1 (2 if negative), v -= threshold; a scale change copies min/max/offset
+1068:1f59	vsi_update	DS:010b * 3048 / 10000
+1068:1f8e	asi_update	brain +0x1b * 3600 / 3281
+1068:1fce	altimeter_update	obj_altitude_m: needle = m % 100, drum = m / 100
+1068:2030	gauges_draw	
+1068:2064	gauge_needle_calc	angle = (v - min) * 2880 / (max - min + 1) + offset; tip = centre + (sin, -cos) * len (x scaled by DS:0694 / 4)
+1068:37f0	projectile_of_obj	projectile record (pool DS:b2c4) whose +2 is the object; none: AX unchanged
+1068:3eda	rwr_contacts_reset	DS:e231[20] = 0, scan timers DS:b45e/b460 = 0
+1068:3f10	rwr_scan_update	every 4 s: global list + own cell; every 1 s: next cell of the sweep (DS:e341/e343)
+1068:3fbc	rwr_contact_threat	kind of a contact whose AI brain targets the player (3 = none)
+1068:406a	rwr_nearest_threat	nearest contact of a kind to the scope centre (241,176); index 0 never wins
+1068:40f0	rwr_find_threats	bit 4 = kind 2, bit 1 = kind 0, with scope vectors
+1068:bc9d	rwr_project	object -> scope pixel: (obj - player) >> 8, rotate by -heading, >> DS:e2f9, + centre
+1068:bd08	rwr_scan_list	objects with flags & 0x6001 == 0x2001 within (w + h) << 8 << (DS:e2f9 - 1) (abs dx + abs dz) -> contact
+1068:bdb1	rwr_contact_add	free slot of DS:e231, colour from DS:0e32..0e36 by class kind / projectile
+1068:be2d	rwr_draw	black scope, a pixel per contact, white centre pixel
+1068:c21b	cockpit_blit_all	unreferenced (page-flip variant of the frame blits)
+1068:c2ec	cockpit_free_ega_pic	
+1068:c2f6	display_init	cockpit display struct (0x24 bytes): type, flags, rect, centre, timer, period, bezel save + mask, broken-glass position
+1068:c37b	display_free	
+1068:c39d	display_reset_timer	
+1068:c3b4	display_mask_bezel	bitmap_blit_masked of the saved bezel through the .msk
+1068:c688	display_break	damage: display +1 |= 2, sfx_0e
+1068:c81a	cockpit_caches_reset_lamps	
+1068:ce7a	threat_lamps_reset	DS:e7d6..e7da = 0xff (e7da: clear all on the next frame)
+1068:ce94	threat_sector	direction (dx, dy) -> RWR lamp 0..9
+1068:cf1e	threat_lamp_set	erase the old lamp (colour 8), light the new one
+1068:cfe7	draw_threat_lamps	the RWR lamps around the aircraft symbol (DS:305a positions)
+1068:d0fe	cockpit_lamp_colours	DS:b9ea 0xc, b9e0 8, b9e4 6 (256 colours)
+1068:d13f	cockpit_caches_reset	all "on screen" caches = 0xffff
+1068:d16f	draw_lamps_switches	threat warning lamps, jammer/brake/airbrake switches, waypoint knob, fuel and waypoint lamps
+1068:d63a	cockpit_pieces_load	save the 16 canopy/dashboard pieces of DS:2d7a + their masks
+1068:d6ee	cockpit_pieces_free	
+1068:d826	cockpit_d826_unused	sets DS:30bc/30be/30c0 (never read)
+1068:d842	cockpit_d842_unused	DS:30a4[8] = 0xffff (never read)
+DS:2d7a	k_cockpit_pieces	16 x 0x17: x, y, w, h, mask, save bitmap, flags (1 masked, 2 re-captured each frame, 4 EGA), name
+DS:2f08	g_disp_cmp	display: compass tape (272,175 48x17), type 2, period 0x40
+DS:2f38	g_disp_hz	display: attitude ball (64,126 32x26), type 1, period 0x40
+DS:2f6c	g_disp_rwr	display: RWR scope (208,158 64x38), type 0, period 0x80
+DS:2f90	g_misc_pic	misc2.pic: lamp/switch sprites, compass background, broken glass
+DS:2f9a	g_cockpit_page0	1: cockpit_set_page_a draws on page 0 (0 only for the first-frame capture)
+DS:305a	k_threat_lamp_pos	10 x (x, y) of the RWR threat lamps
+DS:b2c2	g_alt_hundreds	altimeter drum value (0xffff = redraw)
+DS:e06d	g_gauge_asi	
+DS:e0cb	g_gauge_alt	
+DS:e187	g_gauge_vsi	
+DS:e1e7	g_live_projectiles	> 0: the RWR scope redraws every frame
+DS:e231	g_rwr_contacts	20 x 10: obj, projectile, colour (bit 7: by altitude), kind, x, y
+DS:e64c	g_threat_illum	[4] radar illumination flags (3 s); panel lamps show classes 0 and 2
+DS:e66b	g_threat_lock	[4] counters
+DS:e673	g_threat_missile	[4] missiles in flight (blinking lamp)
+DS:e7d6	g_threat_lamp_state	idx/colour of the two RWR lamps + clear-all flag
+DS:e7e0	g_damage	[0x1e] damage bytes (zeroed by d884); e7e6 > 1 kills the instruments

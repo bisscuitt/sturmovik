@@ -7,6 +7,7 @@
 #include "ealib.h"
 #include "exe.h"
 #include "frontend.h"
+#include "game.h"
 #include "input.h"
 #include "pic.h"
 #include "platform.h"
@@ -36,6 +37,11 @@ static void usage(void)
             "           --hooks k0,e69*8 = kill of slot 0 / mission event 0x45 x8; --debrief-picks re-scripts\n"
             "           the RNG just before the debrief; --raw-score N replaces entry 3\'s result (like\n"
             "           the test EXE build/re/SU25_SCORE10K.EXE does with 10000)\n"
+            "  in flight (after the loadout): --flight FILE scripted flight (headless; lines \"FRAME key K\",\n"
+            "           \"FRAME stick X Y\", \"FRAME shot OUT.ppm\", \"FRAME end\"; see game.h), --ticks N per frame\n"
+            "           (default 6), --max-frames N, --shot-dir DIR --shot-every N; interactive: --min-ticks N\n"
+            "           (minimum 256 Hz ticks per frame, default 6). Headless without --flight: the flight\n"
+            "           ends at once (like Ctrl-Q on the runway)\n"
             "       sturmovik --overlay-test | --mission-dump FILE.S   mission runtime checks (missiontool.c)\n"
             "       sturmovik --view [--help]   3D world viewer (see view.c)\n"
             "       sturmovik --fly | --fly-script FILE   flight-model dev mode (see view.c)\n"
@@ -75,6 +81,12 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--fate") && i + 1 < argc) fate = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--raw-score") && i + 1 < argc) raw = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--debrief-picks") && i + 1 < argc) dpicks = argv[++i];
+        else if (!strcmp(argv[i], "--flight") && i + 1 < argc) g_game_opts.script = argv[++i];
+        else if (!strcmp(argv[i], "--ticks") && i + 1 < argc) g_game_opts.ticks = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--min-ticks") && i + 1 < argc) g_game_opts.min_ticks = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--max-frames") && i + 1 < argc) g_game_opts.max_frames = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--shot-dir") && i + 1 < argc) g_game_opts.shot_dir = argv[++i];
+        else if (!strcmp(argv[i], "--shot-every") && i + 1 < argc) g_game_opts.shot_every = atoi(argv[++i]);
         else { usage(); return 2; }
     }
     if (ea_open(data) != 0) {
@@ -89,6 +101,8 @@ int main(int argc, char **argv)
     memcpy(g_fb.palette, pal, 768);
     free(pal);
 
+    /* no screen given: play the game from the roster (interactive) */
+    if (!screen && !shot && !headless) screen = "frontend";
     if (screen) {
         if (plat_init("Sturmovik", 3, headless || shot) != 0) return 1;
         bool ok = false;

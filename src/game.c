@@ -1,0 +1,1210 @@
+/* In-flight game loop: port of game_main's sim loop 1068:02c1..14a9 (see game.h).
+ *
+ * Frame order (game_main):
+ *   game_clock_tick 1068:ae28 -> end check (clock_sec > DS:cd88) -> keys (autofire, key queue
+ *   1068:dca5, kbd_get_key_nowait, the big switch 1068:046a) -> joystick -> player_aircraft_update
+ *   2e81:00bc -> shadow sync -> AI/damage/detection/waypoints/lights -> camera by view mode
+ *   (table 1068:11b4) -> render_view -> draw_hud -> cockpit -> sound_update_frame -> present ->
+ *   projectiles/explosions/smoke/eject/decoys -> loop.
+ *
+ * Time: game_clock_tick measures dt = timer ticks (256 Hz) since the previous frame, << DS:e665,
+ * clamped to 1..128. On MCGA nothing caps the frame rate (frame_wait_min_ticks 382d:028c only
+ * runs on page-flip hardware, DS:dcf3 bit 1), so dt is simply the real frame time. The flight
+ * model cannot rotate at dt <= 5 (docs/re/subsystems.md sec. 6), so interactive play waits for at
+ * least g_game_opts.min_ticks (6, ~43 fps) per frame; headless runs use a fixed dt. */
+#include "game.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+#include "career.h"
+#include "cockpit.h"
+#include "collide.h"
+#include "ealib.h"
+#include "exe.h"
+#include "fixmath.h"
+#include "frontend.h"
+#include "gfx.h"
+#include "hud.h"
+#include "input.h"
+#include "menu.h"
+#include "mission.h"
+#include "model.h"
+#include "platform.h"
+#include "render_int.h"
+#include "sound.h"
+
+game_t g_game;
+game_options g_game_opts = {NULL, 6, 6, 200000, NULL, 0};
+
+
+void game_message(const char *text, int seconds) { hud_message(text, seconds); }
+
+/* apply_time_of_day 1068:ac81, MCGA columns of DS:1e18 (sky) / DS:1e22 (ground) */
+static const uint8_t k_sky[5] = {0x73, 0xe1, 0x00, 0x6a, 0x07};
+static const uint8_t k_ground[5] = {0x5a, 0x54, 0x08, 0x52, 0x07};
+
+/* ------------------------------------------------------------------ time */
+
+static uint32_t g_fake_ticks;    /* headless timer */
+static uint64_t g_ms0;
+static uint32_t g_last_ticks;    /* DS:e601: timer ticks at the last game_clock_tick */
+
+static bool headless(void) { return g_game_opts.script != NULL || !input_interactive(); }
+
+static uint32_t timer_ticks(void) /* DS:e605: the 256 Hz INT 8 counter */
+{
+    if (headless()) return g_fake_ticks;
+    return (uint32_t)((plat_ticks_ms() - g_ms0) * 256 / 1000);
+}
+
+static void game_clock_reset(game_t *g) /* 1068:ae00 */
+{
+    g_last_ticks = timer_ticks();
+    g->time_accel = 0;
+    g->clock = 0;
+    g->clock_sec = 0;
+    g->frame_dt = 1;
+}
+
+static void game_clock_resync(void) { g_last_ticks = timer_ticks(); } /* 1068:aeae */
+
+static void game_clock_tick(game_t *g) /* 1068:ae28 */
+{
+    uint32_t t = timer_ticks();
+    int16_t dt = (int16_t)((uint16_t)(t - g_last_ticks) << (g->time_accel & 0x1f));
+    if (dt < 1) dt = 1;
+    if (dt > 0x80) dt = 0x80;
+    g->frame_dt = dt;
+    g->clock += (uint32_t)dt;
+    g->clock_sec = (uint16_t)(g->clock >> 8);
+    g_last_ticks = t;
+}
+
+/* wait for the next frame: interactive = at least min_ticks since the last clock tick */
+static void frame_pace(game_t *g)
+{
+    if (headless()) {
+        g_fake_ticks += (uint32_t)(g_game_opts.ticks > 0 ? g_game_opts.ticks : 6);
+        return;
+    }
+    int min = g_game_opts.min_ticks > 0 ? g_game_opts.min_ticks : 6;
+    while ((int)(timer_ticks() - g_last_ticks) < (min >> g->time_accel ? min >> g->time_accel : 1)) plat_delay(1);
+}
+
+/* ------------------------------------------------------------------ flight script */
+
+typedef struct {
+    int frame, key, sx, sy; /* key: >0 DOS code, 0 stick, -1 shot, -2 end */
+    char *arg;
+} gev;
+static gev *g_ev;
+static int g_nev, g_evi;
+
+static const struct {
+    const char *name;
+    int code;
+} k_keynames[] = {
+    {"Enter", 0x0d}, {"Esc", 0x1b}, {"BS", 0x08}, {"Space", ' '}, {"Tab", 0x09},
+    {"Up", 0x4800}, {"Down", 0x5000}, {"Left", 0x4b00}, {"Right", 0x4d00}, {"Home", 0x4700},
+    {"End", 0x4f00}, {"PgUp", 0x4900}, {"PgDn", 0x5100}, {"Kp5", 0x4c00}, {"KpMinus", 0x4a00},
+    {"KpPlus", 0x4e00}, {"F1", 0x3b00}, {"F2", 0x3c00}, {"F3", 0x3d00}, {"F4", 0x3e00},
+    {"F5", 0x3f00}, {"F6", 0x4000}, {"F7", 0x4100}, {"F8", 0x4200}, {"F9", 0x4300},
+    {"F10", 0x4400}, {"sF4", 0x3e02}, {"sF5", 0x3f02}, {"sF6", 0x4002}, {"sF9", 0x4302},
+    {"CtrlC", 0x03}, {"CtrlP", 0x10}, {"CtrlQ", 0x11}, {"CtrlR", 0x12}, {"Comma", ','},
+};
+
+static int parse_key(const char *a)
+{
+    if (a[0] == '0' && a[1] == 'x') return (int)strtol(a, NULL, 16);
+    for (size_t i = 0; i < sizeof k_keynames / sizeof k_keynames[0]; i++)
+        if (!strcasecmp(a, k_keynames[i].name)) return k_keynames[i].code;
+    if (a[0] && !a[1]) return (unsigned char)a[0];
+    fprintf(stderr, "game script: unknown key '%s'\n", a);
+    return 0;
+}
+
+static bool load_script(const char *path)
+{
+    FILE *fp = fopen(path, "r");
+    if (!fp) {
+        fprintf(stderr, "cannot read %s\n", path);
+        return false;
+    }
+    char line[512];
+    int cap = 0;
+    while (fgets(line, sizeof line, fp)) {
+        char cmd[16], arg[400];
+        int fr, x = 0, y = 0;
+        if (line[0] == '#' || sscanf(line, "%d %15s", &fr, cmd) != 2) continue;
+        gev e = {fr, 0, 0, 0, NULL};
+        arg[0] = 0;
+        sscanf(line, "%*d %*s %399s", arg);
+        if (!strcmp(cmd, "key")) e.key = parse_key(arg);
+        else if (!strcmp(cmd, "stick") && sscanf(line, "%*d %*s %d %d", &x, &y) == 2) e.sx = x, e.sy = y;
+        else if (!strcmp(cmd, "shot")) e.key = -1, e.arg = strdup(arg);
+        else if (!strcmp(cmd, "end")) e.key = -2;
+        else continue;
+        if (e.key == 0 && strcmp(cmd, "stick")) continue;
+        if (g_nev == cap) {
+            cap = cap ? cap * 2 : 64;
+            g_ev = realloc(g_ev, sizeof *g_ev * (size_t)cap);
+        }
+        g_ev[g_nev++] = e;
+    }
+    fclose(fp);
+    return true;
+}
+
+static void free_script(void)
+{
+    for (int i = 0; i < g_nev; i++) free(g_ev[i].arg);
+    free(g_ev);
+    g_ev = NULL;
+    g_nev = g_evi = 0;
+}
+
+/* ------------------------------------------------------------------ keys */
+
+#define KEYQ 16
+static int g_keyq[KEYQ], g_keyq_n; /* key_queue_push 1068:dc88 / key_queue_pop dca5 */
+static int g_pending[64], g_npending;
+static bool g_quit;                 /* window closed */
+static bool g_script_end;
+static bool g_trace;                /* SU_GAME_TRACE: per-25-frame flight trace on stderr */
+
+static void key_queue_push(int k)
+{
+    if (g_keyq_n < KEYQ) g_keyq[g_keyq_n++] = k;
+}
+
+static int key_queue_pop(void)
+{
+    if (!g_keyq_n) return 0;
+    int k = g_keyq[0];
+    memmove(g_keyq, g_keyq + 1, sizeof g_keyq[0] * (size_t)--g_keyq_n);
+    return k;
+}
+
+/* collect this frame's input: script events or SDL events */
+static void poll_input(game_t *g)
+{
+    if (g_game_opts.script) {
+        for (; g_evi < g_nev && g_ev[g_evi].frame <= (int)g->frame; g_evi++) {
+            gev *e = &g_ev[g_evi];
+            if (e->key > 0) {
+                if (g_npending < 64) g_pending[g_npending++] = e->key;
+            } else if (e->key == 0) {
+                g->stick_x = (int16_t)e->sx;
+                g->stick_y = (int16_t)e->sy;
+            } else if (e->key == -1) {
+                /* shot after this frame is drawn: queue as a pseudo key */
+                if (g_npending < 64) g_pending[g_npending++] = -1 - g_evi;
+            } else {
+                g_script_end = true;
+            }
+        }
+        return;
+    }
+    int k;
+    while (g_npending < 64) {
+        if (!plat_poll_game(&k)) {
+            g_quit = true;
+            return;
+        }
+        if (!k) break;
+        g_pending[g_npending++] = k;
+    }
+    int ax, ay;
+    if (g->control == CTRL_JOYSTICK && plat_pad_axes(&ax, &ay)) {
+        /* joy_read_axes 2d3d:007d: (raw - centre) * 128 / centre with a +-5 deadzone, here
+         * scaled to the +-110 stick range the FM expects */
+        int x = ax * 110 / 32767, y = ay * 110 / 32767;
+        if (x > -5 && x < 5) x = 0;
+        if (y > -5 && y < 5) y = 0;
+        g->stick_x = (int16_t)x;
+        g->stick_y = (int16_t)y;
+    }
+}
+
+static int next_key(void)
+{
+    if (!g_npending) return 0;
+    int k = g_pending[0];
+    memmove(g_pending, g_pending + 1, sizeof g_pending[0] * (size_t)--g_npending);
+    return k;
+}
+
+static void write_shot(game_t *g, const char *path);
+
+/* blocking key for Ctrl-P pause (kbd_get_key 2cc5:007c) */
+static int wait_key(game_t *g)
+{
+    if (g_game_opts.script) {
+        /* headless: the pause lasts until the next scripted key (frames keep counting) */
+        for (;;) {
+            g->frame++;
+            poll_input(g);
+            int k = next_key();
+            while (k < 0) { /* a shot while waiting (menu, pause): the frame as it is */
+                write_shot(g, g_ev[-1 - k].arg);
+                k = next_key();
+            }
+            if (k > 0 || g_script_end || g_evi >= g_nev) return k;
+        }
+    }
+    for (;;) {
+        plat_present(g->fb);
+        int k;
+        if (!plat_poll_game(&k)) {
+            g_quit = true;
+            return 0;
+        }
+        if (k) return k;
+        plat_delay(10);
+    }
+}
+
+/* ------------------------------------------------------------------ world */
+
+static void world_build(game_t *g)
+{
+    rworld *w = &g->world;
+    render_set_detail(g_career.detail);
+    rworld_init(w, 0x43080, 0x43080);
+    g->tod = g_career.weather % 5;
+    w->sky = k_sky[g->tod];
+    w->ground = k_ground[g->tod];
+    g->nobjmap = g_mis.nobj + 1;
+    g->objmap = calloc((size_t)g->nobjmap, sizeof *g->objmap);
+    /* mission_load_world: the player (global list) and its shadow first */
+    uint16_t su25 = model_desc_by_name("su25"), su25sh = model_desc_by_name("su25sh");
+    mis_obj *p = &g_mis.obj[0];
+    g->player = rworld_add(w, su25, p->x, exe_u16(exe_dsa(su25) + 0x28), p->z, p->heading, true);
+    g->player->flags &= ~OBJ_STATIC;
+    g->shadow = rworld_add(w, su25sh, p->x, 0, p->z, p->heading, true);
+    g->objmap[1] = g->player;
+    g->objmap[2] = g->shadow;
+    for (int i = 2; i < g_mis.nobj; i++) {
+        const mis_obj *o = &g_mis.obj[i];
+        if (!o->desc) continue;
+        g->objmap[i + 1] = rworld_add(w, o->desc, o->x, o->y, o->z, o->heading, o->global);
+    }
+    /* eject_objects_init 1068:de9a: seat (0xaa2e) and canopy (0x527c), hidden */
+    g->seat = rworld_add(w, 0xaa2e, 0, 0, 0, 0, true);
+    g->canopy = rworld_add(w, 0x527c, 0, 0, 0, 0, true);
+    g->seat->flags &= ~OBJ_ACTIVE;
+    g->canopy->flags &= ~OBJ_ACTIVE;
+    /* apply_time_of_day: STARS at evening/night with HIGH detail */
+    g->stars = NULL;
+    if ((g->tod == 1 || g->tod == 2) && g_career.detail > 1)
+        g->stars = rworld_add(w, model_desc_by_name("stars"), 0, 0, 0, 0, true);
+    rworld_build(w);
+}
+
+static void world_free(game_t *g)
+{
+    rworld_free(&g->world);
+    free(g->objmap);
+    g->objmap = NULL;
+    g->nobjmap = 0;
+}
+
+/* new detail level: cull distances are set per descriptor before the grid is built, so build
+ * the renderer's world again and carry the moving objects over */
+static void world_rebuild(game_t *g)
+{
+    robj pl = *g->player, sh = *g->shadow, seat = *g->seat, can = *g->canopy;
+    bool subj_seat = g->subject == g->seat;
+    world_free(g);
+    world_build(g);
+    robj *dst[4] = {g->player, g->shadow, g->seat, g->canopy}, src[4] = {pl, sh, seat, can};
+    for (int i = 0; i < 4; i++) {
+        robj *next = dst[i]->next;
+        *dst[i] = src[i];
+        dst[i]->next = next;
+    }
+    g->subject = subj_seat ? g->seat : g->player;
+}
+
+/* ------------------------------------------------------------------ player */
+
+static const char *fm_string(int off) /* far strings 3bc8:off */
+{
+    static char buf[64];
+    uint32_t a = exe_lin(0x3bc8, (uint16_t)off);
+    int i = 0;
+    for (; i < 63 && exe_u8(a + (uint32_t)i); i++) buf[i] = (char)exe_u8(a + (uint32_t)i);
+    buf[i] = 0;
+    return buf;
+}
+
+static void fm_msg_hook(void *u, int off, int seconds)
+{
+    (void)u;
+    game_message(fm_string(off), seconds);
+}
+
+/* the FM calls the 3402 wrappers by offset: 030a sfx_6_long (gear), 0341 sfx_6_short (airbrake),
+ * 03b2 sfx_18 (wheel brakes) */
+static void fm_sfx_hook(void *u, int which)
+{
+    (void)u;
+    if (which == 0x30a) sound_gear(true, (int32_t)g_game.clock);
+    else if (which == 0x341) sound_gear(false, (int32_t)g_game.clock);
+    else if (which == 0x3b2) sound_camera();
+    else sfx_play(which);
+}
+
+/* player_aircraft_create 2e81:0007 (fm_create 34b6:0042) */
+static bool player_create(game_t *g)
+{
+    fm_t *f = &g->fm;
+    size_t nd = 0, ne = 0;
+    uint8_t *fmd = ea_load("su25.fmd", &nd), *fme = ea_load("su25.fme", &ne);
+    memset(f, 0, sizeof *f);
+    uint16_t gear = exe_u16(exe_dsa(g->player->desc) + 0x28);
+    fm_place(f, g->player->x, gear, g->player->z, g->player->yaw);
+    int r = fmd ? fm_init(f, fmd, (int)nd, fme, (int)ne, gear, (int16_t)g_stores.fuel_bonus) : -1;
+    free(fmd);
+    free(fme);
+    if (r != 0) {
+        fprintf(stderr, "game: su25.fmd missing\n");
+        return false;
+    }
+    f->b[0x2b4] |= 4;
+    f->b[0x2b4] &= 0xfd;
+    int yi = g->year % 3;
+    f->world_min_x = f->world_min_z = 0;
+    f->world_max_x = (int32_t)exe_u32(exe_dsa((uint16_t)(0x1dfa + 4 * yi)));
+    f->world_max_z = (int32_t)exe_u32(exe_dsa((uint16_t)(0x1e06 + 4 * yi)));
+    for (int i = 0; i < 4; i++) f->stick_lim[i] = (int16_t)((i & 1) ? 110 : -110); /* 1068:d884 */
+    f->easy_landings = g_career.easy_landings;
+    f->mission_end = -1;
+    f->stack_bp = 0xef30;
+    collide_install_fm_hooks(f);
+    f->hooks.message = fm_msg_hook;
+    f->hooks.sfx = fm_sfx_hook;
+    return true;
+}
+
+static void player_sync(game_t *g)
+{
+    const fm_t *f = &g->fm;
+    robj *pl = g->player;
+    pl->x = fm_x(f);
+    pl->y = fm_y(f);
+    pl->z = fm_z(f);
+    pl->yaw = (int16_t)fm_heading(f);
+    pl->pitch = (int16_t)fm_pitch(f);
+    pl->roll = (int16_t)fm_roll(f);
+    if (fm_gear_down(f)) pl->flags |= OBJ_GEAR;
+    else pl->flags &= ~OBJ_GEAR;
+}
+
+/* player_death_finalize 1068:97e8 */
+static void player_death_finalize(game_t *g)
+{
+    if (g->player_dead == 2) return;
+    robj *pl = g->player;
+    uint16_t gear = exe_u16(exe_dsa(pl->desc) + 0x28);
+    if ((pl->y >= 0 && (uint32_t)pl->y <= gear) || !(pl->flags & OBJ_ACTIVE)) {
+        g->player_dead = 2;
+        sfx_play(SFX_EXPLOSION); /* sfx_09 */
+        /* player_explode / maybe_effect_spawn: explosions are the weapons stage */
+        pl->flags &= ~OBJ_ACTIVE;
+        g->shadow->flags &= ~OBJ_ACTIVE;
+        if (!g->ejected) g->mission_end = (uint16_t)(g->clock_sec + 4);
+    }
+}
+
+/* the falling wreck (player_wreck_update 1068:98e1 runs the AI wreck state 7 through ai_think;
+ * the AI is not ported yet): keep the last velocity, fall with gravity until the ground */
+static int32_t g_wreck_v[3];
+
+static void player_crash_begin(game_t *g) /* 1068:9862 */
+{
+    if (g->player_dead) return;
+    g->player_dead = 1;
+    fm_t *f = &g->fm;
+    int sp = (int)(fm_speed(f) >> 8); /* units per tick * 256 ... rough */
+    int32_t c = fx_cos(g->player->pitch), s = fx_sin(g->player->pitch);
+    int32_t h = (int32_t)sp * c >> 14;
+    g_wreck_v[0] = -(h * fx_sin(g->player->yaw) >> 14);
+    g_wreck_v[2] = h * fx_cos(g->player->yaw) >> 14;
+    g_wreck_v[1] = (int32_t)sp * s >> 14;
+    player_death_finalize(g);
+}
+
+static void player_wreck_update(game_t *g)
+{
+    if (g->player_dead >= 2) {
+        g->player->y = exe_u16(exe_dsa(g->player->desc) + 0x28);
+        return;
+    }
+    robj *pl = g->player;
+    pl->x += g_wreck_v[0] * g->frame_dt;
+    pl->z += g_wreck_v[2] * g->frame_dt;
+    g_wreck_v[1] -= 4 * g->frame_dt;
+    pl->y += g_wreck_v[1] * g->frame_dt;
+    if (pl->y < 0) pl->y = 0;
+    player_death_finalize(g);
+}
+
+/* player_aircraft_update 2e81:00bc */
+static void player_update(game_t *g)
+{
+    fm_t *f = &g->fm;
+    if (g->player_dead) {
+        player_wreck_update(g);
+        return;
+    }
+    f->stick_x = g->stick_x;
+    f->stick_y = g->stick_y;
+    f->ejected = g->ejected;
+    f->clock = (int32_t)g->clock;
+    f->clock_sec = (int16_t)g->clock_sec;
+    f->mission_end = (int16_t)g->mission_end;
+    int before = fm_status(f);
+    int hit = fm_update(f);
+    g->mission_end = (uint16_t)f->mission_end;
+    player_sync(g);
+    int st = fm_status(f);
+    if (st == FM_GROUND && before != FM_GROUND) {
+        sfx_play(SFX_SELECT); /* sfx_0: touchdown */
+    } else if ((st == FM_CRASHED && before != FM_CRASHED) || hit) {
+        if (hit == -1) {
+            if (st == FM_GROUND) return;
+        } else if (hit > 0 && (collide_flags((uint16_t)hit) & 0x800)) {
+            /* flew into a targetable object: mission_notify_kill + maybe_score_ground_kill
+             * 1068:b02b (scoring: weapons stage) */
+            mission_notify_kill((uint16_t)hit);
+        }
+        sfx_play(SFX_EXPLOSION); /* sfx_09 */
+        /* player_explode: the explosion is the weapons stage */
+        if (!g->ejected) g_career.fate = 4;
+        player_crash_begin(g);
+    }
+}
+
+/* ------------------------------------------------------------------ views */
+
+static void set_view_mode(game_t *g, int mode) /* 1068:1593 */
+{
+    switch (mode) {
+    case VIEW_TRACK: {
+        g->view_mode = VIEW_TRACK;
+        int32_t x = 100, z = 2500;
+        int32_t c = fx_cos(g->subject->yaw), s = fx_sin(g->subject->yaw);
+        int32_t nx = (x * c - z * s) >> 14, nz = (x * s + z * c) >> 14; /* rotate2d 1ec0:79f5 */
+        g->cam.x = g->subject->x + (nx << 8);
+        g->cam.y = 0xf00;
+        g->cam.z = g->subject->z + (nz << 8);
+        break;
+    }
+    case VIEW_OVERHEAD:
+        if (g->view_mode == VIEW_OVERHEAD) {
+            int32_t a = g->overhead_alt; /* overhead_zoom_step 1068:1504 */
+            g->overhead_alt += a < 1000 ? 250 : a < 10000 ? 1000 : a < 50000 ? 2500 : 5000;
+        } else {
+            g->overhead_alt = 1000;
+        }
+        g->view_mode = VIEW_OVERHEAD;
+        break;
+    case VIEW_TO_TARGET: case VIEW_FROM_TARGET: case VIEW_TARGET:
+        if (g->target_prev) g->view_mode = mode;
+        break;
+    default: g->view_mode = mode; break;
+    }
+    g->cockpit_hud = !g->ejected && g->view_mode == VIEW_COCKPIT;
+    g->look_pitch = g->look_yaw = 0;
+    hud_look_reset(); /* DS:e6e5 = 1 */
+}
+
+static void rot2d(int a, int32_t *x, int32_t *z)
+{
+    int32_t c = fx_cos(a), s = fx_sin(a);
+    int32_t nx = (*x * c - *z * s) >> 14, nz = (*x * s + *z * c) >> 14;
+    *x = nx;
+    *z = nz;
+}
+
+/* maybe_bearing_pitch_to_obj 1ec0:5854 (approximation with libm) */
+static void bearing_to(int32_t fx, int32_t fy, int32_t fz, int32_t tx, int32_t ty, int32_t tz, int *yaw, int *pitch)
+{
+    double dx = (double)(tx - fx), dy = (double)(ty - fy), dz = (double)(tz - fz);
+    double a = atan2(-dx, dz) * 1440.0 / M_PI;
+    double p = atan2(dy, sqrt(dx * dx + dz * dz)) * 1440.0 / M_PI;
+    *yaw = fx_angle_norm((int)lround(a));
+    *pitch = fx_angle_norm((int)lround(p));
+}
+
+/* camera by view mode: game_main 1068:0c35..11d4 */
+static void make_camera(game_t *g)
+{
+    rcamera *c = &g->cam;
+    robj *S = g->subject;
+    g->zoom_bias = 0;
+    int yaw = 0, pitch = 0, roll = 0;
+    switch (g->view_mode) {
+    case VIEW_CHASE: {
+        g->zoom_bias = 1;
+        int32_t x = 0, z = -150;
+        rot2d(S->yaw, &x, &z);
+        c->x = S->x + (x << 8); c->y = S->y; c->z = S->z + (z << 8);
+        yaw = S->yaw;
+        break;
+    }
+    case VIEW_COCKPIT:
+        c->x = S->x; c->y = S->y; c->z = S->z;
+        yaw = S->yaw; pitch = S->pitch; roll = S->roll;
+        break;
+    case VIEW_TRACK:
+        g->zoom_bias = 2;
+        bearing_to(c->x, c->y, c->z, S->x, S->y, S->z, &yaw, &pitch);
+        break;
+    case VIEW_OVERHEAD:
+        c->x = S->x; c->z = S->z;
+        c->y = S->y + 0x6400 > (g->overhead_alt << 8) ? S->y + 0x6400 : (g->overhead_alt << 8);
+        yaw = S->yaw; pitch = 0x870;
+        break;
+    case VIEW_ORBIT: {
+        g->orbit_yaw += 0x28;
+        if (g->orbit_yaw >= 0xb40) g->orbit_yaw = 0;
+        g->zoom_bias = 1;
+        int32_t x = 0, z = -150;
+        rot2d(g->orbit_yaw, &x, &z);
+        c->x = S->x + (x << 8); c->y = S->y; c->z = S->z + (z << 8);
+        yaw = g->orbit_yaw;
+        break;
+    }
+    case VIEW_SIDE: case VIEW_SIDE2: case VIEW_FRONT: {
+        int a = fx_angle_norm(S->yaw + (g->view_mode == VIEW_SIDE2 ? 0x5a0 : g->view_mode == VIEW_FRONT ? 0x2d0 : 0));
+        g->zoom_bias = 1;
+        int32_t x = 150, z = 0;
+        rot2d(a, &x, &z);
+        c->x = S->x + (x << 8); c->y = S->y - 0x500; c->z = S->z + (z << 8);
+        yaw = fx_angle_norm(a + 0x2d0);
+        break;
+    }
+    case VIEW_REVERSE:
+        c->x = S->x; c->y = S->y + (10 << 8); c->z = S->z - (3 << 8);
+        yaw = fx_angle_norm(S->yaw + 0x5a0); pitch = fx_angle_norm(-S->pitch); roll = fx_angle_norm(-S->roll);
+        break;
+    default: /* 6/7/8 need a target (weapons stage) */
+        c->x = S->x; c->y = S->y; c->z = S->z;
+        yaw = S->yaw;
+        break;
+    }
+    /* maybe_rotate_vector_angles 1ec0:b174: look offsets */
+    c->yaw = fx_angle_norm(yaw + g->look_yaw);
+    c->pitch = fx_angle_norm(pitch + g->look_pitch);
+    c->roll = roll;
+    c->zoom = g->zoom + g->zoom_bias;
+    c->vx = g->viewport[0];
+    c->vy = g->viewport[1];
+    c->vw = g->viewport[2];
+    c->vh = g->viewport[3];
+}
+
+/* ------------------------------------------------------------------ the key switch 1068:046a */
+
+static void stick_nudge(game_t *g, int dx, int dy) /* kbd_stick_nudge 1068:16fc */
+{
+    g->stick_x = (int16_t)(g->stick_x + dx);
+    if (g->stick_x < -110 || g->stick_x > 110) g->stick_x = (int16_t)(g->stick_x - dx);
+    g->stick_y = (int16_t)(g->stick_y + dy);
+    if (g->stick_y < -110 || g->stick_y > 110) g->stick_y = (int16_t)(g->stick_y - dy);
+}
+
+static void look(game_t *g, int16_t *v, int d, int lim_lo, int lim_hi, int clamp)
+{
+    /* angle_add then, in the cockpit, keep the view out of the band lim_lo..lim_hi */
+    *v = (int16_t)fx_angle_norm(*v + d);
+    if (g->cockpit_hud && *v > lim_lo && *v < lim_hi) *v = (int16_t)clamp;
+}
+
+/* ---- ejection: eject 1068:e091 / eject_update 1068:e1b2 ---- */
+
+typedef struct {
+    int16_t cur, target, rate; /* velocity (raw/16 per tick), its target, approach rate per 256 ticks */
+} erec;
+static struct {
+    bool active;               /* DS:ba6e */
+    uint8_t chute_ok;          /* DS:ba70: the pilot is alive (fate != 5) */
+    uint8_t phase;             /* DS:baaf: 0 seat, 1 falling, 2/3 chute opening, 4 chute */
+    uint16_t timer;            /* DS:bab0 */
+    erec seat[3], canopy[3];   /* DS:ba77 / DS:ba9b (x, y, z) */
+} g_ej;
+
+/* FUN_1068_df74: rotate a body vector by the object's attitude (matrix_from_angles 453a,
+ * matrix_mul_vec af51) */
+static void body_to_world_v(const robj *o, int16_t *x, int16_t *y, int16_t *z)
+{
+    int16_t m[9];
+    rmat_from_angles(m, o->yaw, o->pitch, o->roll);
+    int32_t v[3] = {*x, *y, *z}, r[3];
+    for (int i = 0; i < 3; i++) r[i] = (int32_t)(((int64_t)m[i * 3] * v[0] + (int64_t)m[i * 3 + 1] * v[1] + (int64_t)m[i * 3 + 2] * v[2]) >> 14);
+    *x = (int16_t)r[0];
+    *y = (int16_t)r[1];
+    *z = (int16_t)r[2];
+}
+
+/* FUN_1068_dfed: put o at obj + R*(0, 20, 0) with obj's attitude */
+static void eject_place(robj *o, const robj *from)
+{
+    int16_t x = 0, y = 20, z = 0;
+    body_to_world_v(from, &x, &y, &z);
+    o->flags |= OBJ_ACTIVE;
+    o->x = from->x + ((int32_t)x << 8);
+    o->y = from->y + ((int32_t)y << 8);
+    o->z = from->z + ((int32_t)z << 8);
+    o->yaw = from->yaw;
+    o->pitch = from->pitch;
+    o->roll = from->roll;
+}
+
+static int16_t muldiv(int16_t a, int16_t b, int16_t c) { return (int16_t)((int32_t)a * b / c); } /* 2cc5:01b6 */
+
+static void erec_approach(erec *r, int dt) /* FUN_1068_e4dd */
+{
+    int16_t d = (int16_t)(r->target - r->cur);
+    int16_t step = muldiv(r->rate, (int16_t)dt, 0x100);
+    if (!step) step = 1;
+    if ((d < 0 ? -d : d) < step) r->cur = r->target;
+    else if (d >= 0) r->cur = (int16_t)(r->cur + step);
+    else r->cur = (int16_t)(r->cur - step);
+}
+
+static void erec_move(const erec r[3], robj *o, int dt) /* FUN_1068_e534 */
+{
+    o->x += muldiv(r[0].cur, (int16_t)dt, 0x10);
+    o->y += muldiv(r[1].cur, (int16_t)dt, 0x10);
+    o->z += muldiv(r[2].cur, (int16_t)dt, 0x10);
+}
+
+/* FUN_1068_2cb1: turn angle cur toward target by at most step (shortest way) */
+static int16_t angle_approach(int step, int target, int cur)
+{
+    if (step >= 0xb40) return (int16_t)target;
+    int d = target - cur;
+    if (d < 0) d += 0xb40;
+    if (d <= step || 0xb40 - d <= step) return (int16_t)target;
+    return (int16_t)fx_angle_norm(d < 0x5a0 ? cur + step : cur - step);
+}
+
+static void eject(game_t *g) /* shift-C: game_main 1068:071d + eject 1068:e091 */
+{
+    if (g->ejected) return;
+    g->ejected = 1;
+    const robj *pl = g->player;
+    /* eject(player, speed (brain +0x1a, >> 4), 0, fate != 5) */
+    int16_t speed = (int16_t)(g->player_dead ? 0 : (fm_speed(&g->fm) >> 4));
+    g_ej.active = true;
+    g_ej.chute_ok = g_career.fate != 5;
+    g->subject = g->seat;
+    eject_place(g->seat, pl);
+    eject_place(g->canopy, pl);
+    memset(g_ej.seat, 0, sizeof g_ej.seat);
+    g_ej.seat[1].cur = 0xc80;
+    g_ej.seat[2].cur = speed;
+    body_to_world_v(pl, &g_ej.seat[0].cur, &g_ej.seat[1].cur, &g_ej.seat[2].cur);
+    g_ej.seat[0].rate = (int16_t)(abs(g_ej.seat[0].cur) >> 3);
+    g_ej.seat[1].rate = 0x640;
+    g_ej.seat[2].rate = (int16_t)(abs(g_ej.seat[2].cur) >> 3);
+    g_ej.seat[1].target = (int16_t)0xf060;
+    memset(g_ej.canopy, 0, sizeof g_ej.canopy);
+    g_ej.canopy[2].cur = (int16_t)(speed - 0xc80);
+    g_ej.canopy[1].cur = 0x320;
+    body_to_world_v(pl, &g_ej.canopy[0].cur, &g_ej.canopy[1].cur, &g_ej.canopy[2].cur);
+    g_ej.canopy[0].rate = (int16_t)(abs(g_ej.canopy[0].cur) >> 4);
+    g_ej.canopy[1].rate = 0x7d0;
+    g_ej.canopy[2].rate = (int16_t)(abs(g_ej.canopy[2].cur) >> 4);
+    g_ej.canopy[1].target = (int16_t)0xc180;
+    g_ej.phase = 0;
+    g_ej.timer = (uint16_t)(g->clock_sec + 2);
+    g->seat->desc = 0xaa2e;
+    sfx_play(SFX_EXPLOSION); /* sfx_09 */
+    g->panel_on = false;
+    g->target = 0;
+    g->target_prev = 1; /* DS:011a = the player object */
+}
+
+static int32_t desc_s32(uint16_t desc, int off) { return (int32_t)exe_u32(exe_dsa((uint16_t)(desc + off))); }
+
+static void eject_update(game_t *g) /* 1068:e1b2 */
+{
+    if (!g_ej.active) return;
+    int dt = g->frame_dt;
+    int rot = (dt * 0x2d0) >> 8;
+    robj *s = g->seat, *c = g->canopy;
+    int16_t pitch_target = 0;
+    bool hide = false;
+    if (g_ej.phase == 0) {
+        if (g_ej.timer <= g->clock_sec && g_ej.chute_ok) g_ej.phase = 1;
+    } else if (g_ej.phase == 1) {
+        if ((s->y >> 16) < 0xf) {
+            if (g_ej.seat[1].cur < 0) {
+                s->pitch = s->roll = 0;
+                g_ej.phase = 2;
+                g_ej.timer = (uint16_t)(g->clock_sec + 1);
+                s->desc = 0xac6c;
+            }
+        } else {
+            pitch_target = 0x780;
+        }
+    } else if (g_ej.phase == 2) {
+        if (g_ej.timer <= g->clock_sec) {
+            g_ej.phase = 3;
+            g_ej.timer = (uint16_t)(g->clock_sec + 1);
+            s->desc = 0xacb6;
+        }
+    } else if (g_ej.phase == 3 && g_ej.timer <= g->clock_sec) {
+        g_ej.phase = 4;
+        g_ej.seat[1].target = (int16_t)0xfce0;
+        g_ej.seat[1].rate = 800;
+        s->desc = 0xad00;
+    }
+    int32_t floor_s = -desc_s32(s->desc, 0x34);
+    if (getenv("SU_EJECT_TRACE")) fprintf(stderr, "eject: t %u ph %d y %d vy %d floor %d\n", g->clock_sec, g_ej.phase, s->y >> 8, g_ej.seat[1].cur, floor_s >> 8);
+    if (s->y > floor_s) {
+        for (int i = 0; i < 3; i++) erec_approach(&g_ej.seat[i], dt);
+        erec_move(g_ej.seat, s, dt);
+        if (g_ej.phase) {
+            s->yaw = (int16_t)fx_angle_norm(s->yaw + (rot >> (g_ej.phase == 1 ? 1 : 2)));
+            s->pitch = angle_approach(rot, pitch_target, s->pitch);
+        }
+        s->roll = angle_approach(rot, 0, s->roll);
+        if (c->flags & OBJ_ACTIVE) {
+            for (int i = 0; i < 3; i++) erec_approach(&g_ej.canopy[i], dt);
+            erec_move(g_ej.canopy, c, dt);
+            c->yaw = (int16_t)fx_angle_norm(c->yaw + 0x28);
+            c->pitch = (int16_t)fx_angle_norm(c->pitch + 0x28);
+            c->roll = (int16_t)fx_angle_norm(c->roll + 0x28);
+            if (c->y < 0) c->flags &= ~OBJ_ACTIVE; /* + spawn_explosion (weapons stage) */
+        }
+    } else {
+        s->y = floor_s;
+        if (g_ej.phase == 4) {
+            if (g->mission_end == 0xffff) g->mission_end = (uint16_t)(g->clock_sec + 4);
+        } else {
+            /* the seat hit the ground before the chute opened: explosion, killed */
+            hide = true;
+            g_career.fate = 5;
+            g->mission_end = 0;
+        }
+    }
+    if (hide) { /* eject_objects_hide 1068:df16 */
+        g_ej.active = false;
+        s->flags &= ~OBJ_ACTIVE;
+        c->flags &= ~OBJ_ACTIVE;
+    }
+}
+
+static void zoom_in(game_t *g) { if (g->zoom < 12) g->zoom++; }  /* 1068:c16f */
+static void zoom_out(game_t *g) { if (g->zoom > 6) g->zoom--; }  /* 1068:c17b */
+
+int game_wait_key(game_t *g) { return wait_key(g); }
+void game_set_view(game_t *g, int mode) { set_view_mode(g, mode); }
+void game_key_push(int key) { key_queue_push(key); }
+void game_zoom(game_t *g, int dir)
+{
+    if (dir > 0) zoom_in(g);
+    else zoom_out(g);
+}
+
+/* weapon_select_prev/next 1068:3358/339a: the next station with a weapon and rounds left */
+static void weapon_select(int dir)
+{
+    mission_stores *st = &g_stores;
+    if (st->count <= 0) return;
+    int i = st->station;
+    do {
+        i += dir;
+        if (i < 0) i = st->count - 1;
+        if (i >= st->count) i = 0;
+    } while ((!st->def[i] || !st->rounds[i]) && i != st->station);
+    st->station = i;
+    st->cur_def = st->def[i]; /* weapon_select_update 1068:334a */
+}
+
+/* waypoint_reached_check 1068:771a: every 3 s, DS:0e86 = player within 0x7d000 raw (XZ
+ * Manhattan, 2000 units) of the current waypoint */
+static void waypoint_reached_check(game_t *g)
+{
+    if ((int)(g->waypoint_check + 3) > (int)g->clock_sec) return;
+    g->waypoint_check = g->clock_sec;
+    int w = g_mis.cur_waypoint;
+    if (w < 0 || w >= MIS_WAYPOINTS) return;
+    int32_t dx = g->player->x - g_mis.wp[w][0], dz = g->player->z - g_mis.wp[w][2];
+    uint32_t d = (uint32_t)(dx < 0 ? -dx : dx) + (uint32_t)(dz < 0 ? -dz : dz);
+    g->waypoint_reached = d < 0x7d001;
+}
+
+/* returns false to leave the loop now (Ctrl-Q) */
+static bool handle_key(game_t *g, int k)
+{
+    bool kbd = g->control == CTRL_KEYBOARD;
+    switch (k) {
+    case 0x03: /* Ctrl-C: confirm_exit_to_dos 2ea2:0acf */
+        sound_mute();
+        bool quit = menu_confirm_exit(g);
+        sound_unmute();
+        if (quit) {
+            g_quit = true;
+            return false;
+        }
+        game_clock_resync();
+        return true;
+    case 0x08: /* Backspace: panel */
+        if (g->ejected) return true;
+        g->panel_on = !g->panel_on;
+        return true;
+    case 0x0d: case 'a': /* next target */
+        if (!g->ejected) g->target_cycle_req = true, g->target_cycle_alt = false;
+        return true;
+    case '\'': case 's':
+        if (!g->ejected) g->target_cycle_req = true, g->target_cycle_alt = true;
+        return true;
+    case 0x10: /* Ctrl-P: pause until a key */
+        g->paused = true;
+        sound_mute();
+        wait_key(g);
+        sound_unmute();
+        g->paused = false;
+        game_clock_resync();
+        return true;
+    case 0x11: return false; /* Ctrl-Q */
+    case 0x12: /* Ctrl-R: rearm, no score */
+        g_career.score_disabled = 1;
+        mission_apply_loadout(g_career.p.hardpoints, false);
+        cockpit_reset(g);
+        return true;
+    case 0x1b: { /* Esc: in-flight menu bar 2d62:068c */
+        int detail = g_career.detail;
+        sound_mute();
+        bool keep = menu_run(g);
+        sound_unmute();
+        sound_set_flags(g_career.sound_flags); /* the SOUND menu (sound_apply_enable 3402:01e8) */
+        if (!keep) {
+            g_quit = true;
+            return false;
+        }
+        if (g_career.detail != detail) world_rebuild(g); /* set_detail_level + apply_detail_level */
+        game_clock_resync();
+        cockpit_reset(g);
+        hud_look_reset(); /* 1068:04e7 */
+        return true;
+    }
+    case ' ': /* fire_weapon 1068:33dd (weapons stage) */
+        return true;
+    case 'D': case 'd': case 'F': case 'f': /* drop_flare / drop_chaff (weapons stage) */
+        return true;
+    case 'E': case 'e': /* toggle_jammer_b */
+        if (g->ejected) return true;
+        g->jammer_b ^= 1;
+        sound_camera(); /* sfx_18 */
+        return true;
+    case 'R': case 'r': /* toggle_jammer_a */
+        if (g->ejected) return true;
+        g->jammer_a ^= 1;
+        sound_camera(); /* sfx_18 */
+        return true;
+    case 'H': hud_color_prev(); return true;
+    case 'h': hud_color_next(); return true;
+    case 'Q': case 'q': weapon_select(-1); return true; /* weapon_select_prev 1068:3358 */
+    case 'W': case 'w': weapon_select(1); return true;  /* weapon_select_next 1068:339a */
+    case 'T': case 't': g->time_accel = (uint8_t)(1 - g->time_accel); return true;
+    case 'Z': /* waypoint_prev 1068:7707 */
+        if (g->ejected) return true;
+        if (--g_mis.cur_waypoint < 0) g_mis.cur_waypoint = g_mis.nwaypoints - 1;
+        g->waypoint_reached = false;
+        sound_camera(); /* sfx_18 */
+        return true;
+    case 'z': /* waypoint_next 1068:76ee */
+        if (g->ejected) return true;
+        if (++g_mis.cur_waypoint >= g_mis.nwaypoints) g_mis.cur_waypoint = 0;
+        g->waypoint_reached = false;
+        sound_camera(); /* sfx_18 */
+        return true;
+    case 'C': eject(g); return true;
+    case ',': if (g->rwr_range < 9) g->rwr_range++; return true;
+    case '.': if (g->rwr_range > 0) g->rwr_range--; return true;
+    case '+': case '=': case 0x4e00: zoom_in(g); return true;
+    case '-': case '_': case 0x4a00: zoom_out(g); return true;
+    case '/': case 0x4c00: /* recentre the stick (keypad 5) */
+        if (g->control == CTRL_JOYSTICK) {
+            g->look_pitch = g->look_yaw = 0;
+            return true;
+        }
+        if (g->stick_x == 0) g->stick_y = 0;
+        g->stick_x = 0;
+        return true;
+    case 0x4c01: g->look_pitch = g->look_yaw = 0; return true;
+    case 0x3b00: set_view_mode(g, VIEW_COCKPIT); return true;
+    case 0x3c00: set_view_mode(g, VIEW_REVERSE); return true;
+    case 0x3d00: /* F3: the campaign map (in the cockpit: panel off, map, panel on via the queue) */
+        if (g->ejected) return true;
+        if (g->draw_cockpit) {
+            key_queue_push(0x08);
+            key_queue_push(0x3d00);
+            key_queue_push(0x08);
+            return true;
+        }
+        sound_mute();
+        if (!headless()) show_mission_map(false);
+        sound_unmute();
+        game_clock_resync();
+        return true;
+    case 0x3e00: set_view_mode(g, VIEW_SIDE); return true;
+    case 0x3e02: set_view_mode(g, VIEW_SIDE2); return true;
+    case 0x3f00: set_view_mode(g, VIEW_CHASE); return true;
+    case 0x3f02: set_view_mode(g, VIEW_FRONT); return true;
+    case 0x4000: set_view_mode(g, VIEW_TRACK); return true;
+    case 0x4002: set_view_mode(g, VIEW_ORBIT); return true;
+    case 0x4100: set_view_mode(g, VIEW_TO_TARGET); return true;
+    case 0x4200: set_view_mode(g, VIEW_FROM_TARGET); return true;
+    case 0x4300: set_view_mode(g, VIEW_OVERHEAD); return true;
+    case 0x4302: /* shift-F9: overhead lower */
+        if (g->view_mode != VIEW_OVERHEAD) {
+            set_view_mode(g, VIEW_OVERHEAD);
+            return true;
+        }
+        {
+            int32_t a = g->overhead_alt;
+            g->overhead_alt -= a <= 1000 ? 250 : a <= 10000 ? 1000 : a <= 50000 ? 2500 : 5000;
+            if (g->overhead_alt < 0x32) g->overhead_alt = 0x32;
+        }
+        return true;
+    case 0x4400: set_view_mode(g, VIEW_TARGET); return true;
+    /* arrows: keyboard control nudges the stick, otherwise (and with ctrl) they pan the view */
+    case 0x4800: if (kbd) { stick_nudge(g, 0, -0x24); return true; } /* fall through */
+    case 0x4801: if (g->view_mode != VIEW_REVERSE) look(g, &g->look_pitch, 0x50, 0x1e0, 0x5a0, 0x1e0); return true;
+    case 0x5000: if (kbd) { stick_nudge(g, 0, 0x24); return true; } /* fall through */
+    case 0x5001: if (g->view_mode != VIEW_REVERSE) look(g, &g->look_pitch, -0x50, 0x5a0, 0x960, 0x960); return true;
+    case 0x4b00: if (kbd) { stick_nudge(g, -0x24, 0); return true; } /* fall through */
+    case 0x4b01: if (g->view_mode != VIEW_REVERSE) look(g, &g->look_yaw, 0x50, 0x3c0, 0x5a0, 0x3c0); return true;
+    case 0x4d00: if (kbd) { stick_nudge(g, 0x24, 0); return true; } /* fall through */
+    case 0x4d01: if (g->view_mode != VIEW_REVERSE) look(g, &g->look_yaw, -0x50, 0x5a0, 0x780, 0x780); return true;
+    case 0x4700: if (kbd) stick_nudge(g, -0x24, -0x24); return true;
+    case 0x4900: if (kbd) stick_nudge(g, 0x24, -0x24); return true;
+    case 0x4f00: if (kbd) stick_nudge(g, -0x24, 0x24); return true;
+    case 0x5100: if (kbd) stick_nudge(g, 0x24, 0x24); return true;
+    default: /* maybe_player_aircraft_set 2e81:0095 -> fm_handle_key */
+        fm_key(&g->fm, k);
+        return true;
+    }
+}
+
+/* ------------------------------------------------------------------ the loop */
+
+static void sound_frame(game_t *g)
+{
+    const fm_t *f = &g->fm;
+    sound_frame_in in = {0};
+    in.view_mode = g->view_mode;
+    in.cockpit_hud = g->cockpit_hud;
+    in.ejected = g->ejected;
+    in.player_active = (g->player->flags & OBJ_ACTIVE) != 0;
+    in.player_dead = g->player_dead != 0;
+    in.thrust = f->b[0x1a9];              /* FM +0x1a9: thrust percent */
+    in.speed = fm_w(f, 0xed);             /* brain +0x1b (word) */
+    in.clock = (int32_t)g->clock;
+    /* lock/launch counters DS:e66b.., views 7/8 subjects: AI/weapons stage */
+    sound_update_frame(&in);
+}
+
+static void write_shot(game_t *g, const char *path)
+{
+    plat_screenshot(g->fb, path);
+    fprintf(stderr, "game: frame %u clock %u.%02u: %s (status %d, %d kts, alt %d, hdg %d)\n", g->frame,
+            g->clock_sec, (unsigned)(g->clock & 0xff) * 100 / 256, path, fm_status(&g->fm), fm_speed_kts(&g->fm),
+            (int)(fm_y(&g->fm) >> 8), fm_heading(&g->fm));
+}
+
+static void draw_frame(game_t *g)
+{
+    /* game_main 1068:05c7: draw the cockpit if the panel is on and we sit in the cockpit view */
+    g->draw_cockpit_prev = g->draw_cockpit;
+    g->draw_cockpit = g->panel_on && g->cockpit_hud;
+    make_camera(g);
+    if (g->draw_cockpit) {
+        g->viewport[0] = 0, g->viewport[1] = 0, g->viewport[2] = 320, g->viewport[3] = 131; /* DS:2d72 */
+        cockpit_frame_begin(g);
+        if (!g->draw_cockpit_prev) game_clock_resync(); /* 1068:12c0 */
+    } else {
+        g->viewport[0] = 0, g->viewport[1] = 0, g->viewport[2] = SCREEN_W, g->viewport[3] = SCREEN_H - 1;
+    }
+    g->cam.vx = g->viewport[0];
+    g->cam.vy = g->viewport[1];
+    g->cam.vw = g->viewport[2];
+    g->cam.vh = g->viewport[3];
+    /* the subject is hidden in its own cockpit (1068:1214) */
+    robj *hidden = g->view_mode == VIEW_COCKPIT ? g->subject : NULL;
+    uint16_t saved = hidden ? hidden->flags : 0;
+    if (hidden) hidden->flags &= ~OBJ_ACTIVE;
+    if (g->stars) {
+        g->stars->x = g->cam.x;
+        g->stars->y = g->cam.y;
+        g->stars->z = g->cam.z;
+    }
+    rstats st;
+    render_view(g->fb, &g->world, &g->cam, &st);
+    if (hidden) hidden->flags = saved;
+    hud_draw(g);
+    if (g->draw_cockpit) cockpit_frame_end(g);
+    else if (g->draw_cockpit_prev) { /* 1068:13de: panel just went off, blank the last row */
+        gfx_reset_clip();
+        gfx_hline(0, SCREEN_W - 1, SCREEN_H - 1, 0);
+    }
+}
+
+static void game_setup(game_t *g, framebuffer *fb)
+{
+    static bool fx_ok;
+    if (!fx_ok) fx_ok = fx_init() == 0;
+    memset(g, 0, sizeof *g);
+    g->fb = fb;
+    g->year = g_career.p.year % 3;
+    g->control = g_career.control == 1 ? CTRL_JOYSTICK : CTRL_KEYBOARD;
+    int ax, ay;
+    if (!headless() && plat_pad_axes(&ax, &ay)) g->control = CTRL_JOYSTICK;
+    /* mission_init 1068:aad5 (per-mission state; the loading part ran in the front end) */
+    g_career.mission_score = 0;
+    g_career.fate = 0;
+    g_career.landing = 0;
+    g_career.ditched = 0;
+    g_career.damage = 0;
+    g_career.kills[0] = g_career.kills[1] = 0;
+    g_career.superior = 0;
+    g_career.score_disabled = 0;
+    g_career.easy_landings_used = g_career.easy_landings;
+    world_build(g);
+    g->subject = g->player; /* DS:bab5 */
+    memset(&g_ej, 0, sizeof g_ej);
+    collide_init();
+}
+
+bool game_run(framebuffer *fb)
+{
+    g_trace = getenv("SU_GAME_TRACE") != NULL;
+    game_t *g = &g_game;
+    g_ms0 = plat_ticks_ms();
+    g_fake_ticks = 0x1000;
+    g_quit = g_script_end = false;
+    g_keyq_n = g_npending = 0;
+    if (g_game_opts.script && !load_script(g_game_opts.script)) return false;
+    game_setup(g, fb);
+    gfx_bind(fb);
+    game_clock_reset(g); /* 1068:01e5 */
+    if (!player_create(g)) return false;
+    g->fm.clock = 0;
+    player_update(g); /* 1068:02c6 */
+    g->player_dead = 0;
+    set_view_mode(g, VIEW_COCKPIT);
+    g->panel_on = true;
+    g->zoom = 7;
+    g->draw_cockpit = false;
+    g->rwr_range = 9;
+    g->look_pitch = g->look_yaw = 0;
+    mission_apply_loadout(g_career.p.hardpoints, true); /* apply_loadout(1) 1068:0336 */
+    cockpit_load(g);
+    hud_init(g);
+    menu_init(g);
+    /* sound_init 3402:0002 + sound_start 2ea2:009f (1068:0353): headless runs stay silent
+     * (no audio device; the driver still runs) */
+    if (sound_init(g_career.sound_device)) {
+        if (!headless()) sound_audio_open();
+        sound_set_flags(g_career.sound_flags);
+    }
+    g->stick_x = g->stick_y = 0;
+    game_clock_reset(g); /* 1068:037e */
+    g->mission_end = 0xffff;
+    bool ok = true;
+    for (;;) {
+        frame_pace(g);
+        game_clock_tick(g);
+        if (g->clock_sec > g->mission_end || g->clock_sec >= 0x7ff0) break;
+        if (g_script_end || (headless() && (int)g->frame >= (g_game_opts.script ? g_game_opts.max_frames : 1))) break;
+        poll_input(g);
+        if (g_quit) {
+            ok = false;
+            break;
+        }
+        /* keys: autofire DS:0104/0105, key queue, keyboard */
+        g->target_cycle_req = false;
+        bool leave = false;
+        for (;;) {
+            int k = key_queue_pop();
+            if (!k) k = next_key();
+            if (!k) break;
+            if (k < 0) { /* scripted shot request: after the frame is drawn */
+                key_queue_push(k);
+                break;
+            }
+            if (g->player_dead >= 2 && !g->ejected) continue;
+            if (!handle_key(g, k)) {
+                leave = true;
+                break;
+            }
+        }
+        if (leave || g_quit) {
+            ok = !g_quit;
+            break;
+        }
+        player_update(g);
+        if (g_trace && g->frame % 25 == 0)
+            fprintf(stderr, "trace: f %u t %u.%02u st %d dead %d y %d kts %d pitch %d roll %d hdg %d thr %d end %d\n", g->frame,
+                    g->clock_sec, (unsigned)(g->clock & 0xff) * 100 / 256, fm_status(&g->fm), g->player_dead,
+                    (int)(fm_y(&g->fm) >> 8), fm_speed_kts(&g->fm), fm_pitch(&g->fm), fm_roll(&g->fm), fm_heading(&g->fm),
+                    (int)(fm_throttle(&g->fm) >> 8), g->mission_end == 0xffff ? -1 : g->mission_end);
+        /* player shadow DS:0120 = x, 0, z, heading */
+        g->shadow->x = g->player->x;
+        g->shadow->y = 0;
+        g->shadow->z = g->player->z;
+        g->shadow->yaw = g->player->yaw;
+        /* ai_scheduler_tick, damage_effects_tick, maybe_update_player_signature,
+         * player_detection_update: AI/weapons stage */
+        waypoint_reached_check(g);
+        /* enemy_intercept_dispatch, blink lights: AI stage */
+        if (g->target_prev == 0 && (g->view_mode == VIEW_TO_TARGET || g->view_mode == VIEW_FROM_TARGET || g->view_mode == VIEW_TARGET))
+            set_view_mode(g, VIEW_COCKPIT);
+        draw_frame(g);
+        sound_frame(g); /* sound_update_frame 3402:059d */
+        int k;
+        while (g_keyq_n && g_keyq[0] < 0) {
+            k = key_queue_pop();
+            gev *e = &g_ev[-1 - k];
+            write_shot(g, e->arg);
+        }
+        if (g_game_opts.shot_dir && g_game_opts.shot_every > 0 && g->frame % (unsigned)g_game_opts.shot_every == 0) {
+            char p[512];
+            snprintf(p, sizeof p, "%s/f%05u.ppm", g_game_opts.shot_dir, g->frame);
+            write_shot(g, p);
+        }
+        if (!headless()) plat_present(fb);
+        g->input_suppress = 0;
+        /* projectiles, explosions, smoke: weapons stage */
+        eject_update(g);
+        /* smoke emitters, decoys: weapons stage */
+        g->frame++;
+    }
+    /* end: 1068:03a4.. */
+    fprintf(stderr, "game: mission over at frame %u, clock %us: status %d, dead %d, ejected %d, pos %d,%d,%d\n", g->frame,
+            g->clock_sec, fm_status(&g->fm), g->player_dead, g->ejected, (int)(fm_x(&g->fm) >> 8),
+            (int)(fm_y(&g->fm) >> 8), (int)(fm_z(&g->fm) >> 8));
+    sound_shutdown(); /* sound_stop 2ea2:00aa, sound_shutdown 3402:00ed (1068:03b2) */
+    cockpit_free();
+    hud_free();
+    g_career.ditched = g->ejected;
+    /* DS:e60a is set by player_detection_update 1068:a13f (the AI stage): not yet */
+    mission_end_input in = {fm_x(&g->fm), fm_z(&g->fm), fm_status(&g->fm), false, 0x7fff, 0x7fff};
+    mission_evaluate_end(&in);
+    collide_free();
+    world_free(g);
+    free_script();
+    return ok;
+}

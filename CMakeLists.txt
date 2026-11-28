@@ -32,6 +32,11 @@ add_executable(sturmovik
     src/overlay.c
     src/missiontool.c
     src/fm.c
+    src/game.c
+    src/hud.c
+    src/cockpit.c
+    src/collide.c
+    src/menu.c
     src/x86.c
     src/sound.c
     src/soundtool.c
