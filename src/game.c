@@ -312,6 +312,23 @@ static void world_free(game_t *g)
     g->nobjmap = 0;
 }
 
+/* new detail level: cull distances are set per descriptor before the grid is built, so build
+ * the renderer's world again and carry the moving objects over */
+static void world_rebuild(game_t *g)
+{
+    robj pl = *g->player, sh = *g->shadow, seat = *g->seat, can = *g->canopy;
+    bool subj_seat = g->subject == g->seat;
+    world_free(g);
+    world_build(g);
+    robj *dst[4] = {g->player, g->shadow, g->seat, g->canopy}, src[4] = {pl, sh, seat, can};
+    for (int i = 0; i < 4; i++) {
+        robj *next = dst[i]->next;
+        *dst[i] = src[i];
+        dst[i]->next = next;
+    }
+    g->subject = subj_seat ? g->seat : g->player;
+}
+
 /* ------------------------------------------------------------------ player */
 
 static const char *fm_string(int off) /* far strings 3bc8:off */
@@ -853,11 +870,17 @@ static bool handle_key(game_t *g, int k)
         mission_apply_loadout(g_career.p.hardpoints, false);
         cockpit_reset(g);
         return true;
-    case 0x1b: /* Esc: in-flight menu bar 2d62:068c */
-        if (!menu_run(g)) return false;
+    case 0x1b: { /* Esc: in-flight menu bar 2d62:068c */
+        int detail = g_career.detail;
+        if (!menu_run(g)) {
+            g_quit = true;
+            return false;
+        }
+        if (g_career.detail != detail) world_rebuild(g); /* set_detail_level + apply_detail_level */
         game_clock_resync();
         cockpit_reset(g);
         return true;
+    }
     case ' ': /* fire_weapon 1068:33dd (weapons stage) */
         return true;
     case 'D': case 'd': case 'F': case 'f': /* drop_flare / drop_chaff (weapons stage) */
