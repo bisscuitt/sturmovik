@@ -294,8 +294,6 @@ bool roster_screen(void)
 }
 
 /* ---- TODO stubs ---- */
-void frontend_select_mission(int index, int variant) { (void)index; g_mission_variant = variant; }
-bool mission_select_screen(void) { return false; }
 bool briefing_screen(void) { return false; }
 bool show_mission_map(bool briefing) { (void)briefing; return false; }
 bool weapons_loadout_screen(void) { return false; }
@@ -398,4 +396,126 @@ bool pravda_screen(void)
     pic_free(&g_faces);
     p->pravda_ok = k == KEY_ENTER;
     return k == KEY_ENTER;
+}
+
+/* ---------------- mission select (2f5e:10f2..14a4) ---------------- */
+
+#define SCEN_REC 0x3c
+static uint8_t *g_scen;     /* DS:b7ce: scenario.bin, filtered in place */
+static int g_scen_count;    /* DS:b80a */
+static int g_scen_sel;      /* DS:b806 */
+static int g_preselect = -1;
+int g_mission_index = -1;   /* index into the unfiltered scenario.bin */
+static char g_mission_title[48];
+
+void frontend_select_mission(int index, int variant)
+{
+    g_preselect = index;
+    g_mission_variant = variant;
+}
+
+/* filter_scenarios_by_campaign 2f5e:12b1: keep records whose year mask has bit (1<<year) */
+static void filter_scenarios(size_t len)
+{
+    int n = (int)(len / SCEN_REC), i = 0;
+    g_scen_count = 0;
+    uint8_t *r = g_scen;
+    while (i < n) {
+        if (!((1 << g_career.p.year) & (int)(int8_t)r[0x3b])) {
+            n--;
+            if (g_scen_count < n) memmove(r, r + SCEN_REC, (size_t)(n - g_scen_count) * SCEN_REC);
+        } else {
+            g_scen_count++;
+            r += SCEN_REC;
+            i++;
+        }
+    }
+}
+
+static void mission_select_draw_entry(int i)
+{
+    if (i >= g_scen_count) return;
+    gfx_set_font(&g_font_prop);
+    char name[46];
+    memcpy(name, g_scen + i * SCEN_REC, 45);
+    name[45] = 0;
+    g_text_fg = (i == g_scen_sel) ? 4 : 0;
+    gfx_text(g_textwin.ix + 8, (i % 12) * 0xb + g_textwin.iy + 0x1e, name);
+}
+
+static void mission_select_draw_page(void)
+{
+    gfx_set_font(&g_font_prop);
+    g_text_fg = 0;
+    const text_window *w = &g_textwin;
+    gfx_text_centered(strings_bin_get_copy(0x37), w->ix, w->ix + w->iw - 1, w->iy + 9);
+    int first = g_scen_sel - g_scen_sel % 12;
+    for (int i = first; i < first + 12; i++) mission_select_draw_entry(i);
+}
+
+static void mission_select_move(int to)
+{
+    int old = g_scen_sel;
+    g_scen_sel = to < 0 ? 0 : to;
+    if (g_scen_sel >= g_scen_count) g_scen_sel = g_scen_count - 1;
+    if (g_scen_sel == old) return;
+    if (g_scen_sel / 12 == old / 12) {
+        mission_select_draw_entry(old);
+        mission_select_draw_entry(g_scen_sel);
+    } else {
+        mission_select_draw_page();
+    }
+}
+
+/* scenario.bin record of the mission file chosen: index in the unfiltered file */
+static void remember_mission(const uint8_t *rec)
+{
+    memcpy(g_mission_file, rec + 0x2d, 13);
+    g_mission_file[13] = 0;
+    memcpy(g_mission_title, rec, 45);
+    g_mission_title[45] = 0;
+}
+
+bool mission_select_screen(void)
+{
+    size_t len;
+    g_scen = ea_load("scenario.bin", &len);
+    if (!g_scen) return false;
+    filter_scenarios(len);
+    g_scen_sel = 0;
+    gfx_load_screen_pic("clipB");
+    text_window_set(0x18, 0x1e, 0xd0, 0xa0, 0, 0, NULL);
+    mission_select_draw_page();
+    g_text_fg = 4;
+    gfx_text(0x40, 0xb8, "\x1b\x1c Select     \x1d Accept");
+    input_flush();
+    int k;
+    for (;;) {
+        int r = g_scen_sel % 12;
+        k = ui_wait_key();
+        if (k == KEY_PGUP) mission_select_move(g_scen_sel - (r < 1 ? 12 : r));
+        else if (k == KEY_PGDN) mission_select_move(g_scen_sel + (r < 0xb ? 0xb - r : 12));
+        else if (k == KEY_HOME) mission_select_move(0);
+        else if (k == KEY_END) mission_select_move(g_scen_count - 1);
+        else if (k == KEY_UP || k == KEY_LEFT) mission_select_move(g_scen_sel - 1);
+        else if (k == KEY_DOWN || k == KEY_RIGHT) mission_select_move(g_scen_sel + 1);
+        else if (k == KEY_ENTER || k == KEY_ESC) break;
+    }
+    if (k == KEY_ENTER) {
+        const text_window *w = &g_textwin;
+        gfx_bevel_box(w->ix + 10, 0x55, w->iw - 0x14, 0x1e, 0xff0c, true);
+        g_text_fg = 0;
+        gfx_text(w->ix + 0x46, 0x60, "Please wait ...");
+        input_present();
+        remember_mission(g_scen + g_scen_sel * SCEN_REC);
+        /* index in the unfiltered list, for the briefing loader */
+        size_t n2;
+        uint8_t *all = ea_load("scenario.bin", &n2);
+        for (size_t i = 0; all && i < n2 / SCEN_REC; i++)
+            if (!memcmp(all + i * SCEN_REC, g_scen + g_scen_sel * SCEN_REC, SCEN_REC)) g_mission_index = (int)i;
+        free(all);
+    }
+    free(g_scen);
+    g_scen = NULL;
+    return k != KEY_ESC;
 }
