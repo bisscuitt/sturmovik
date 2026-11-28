@@ -1204,3 +1204,46 @@ DS:e66b	g_threat_lock	[4] counters
 DS:e673	g_threat_missile	[4] missiles in flight (blinking lamp)
 DS:e7d6	g_threat_lamp_state	idx/colour of the two RWR lamps + clear-all flag
 DS:e7e0	g_damage	[0x1e] damage bytes (zeroed by d884); e7e6 > 1 kills the instruments
+1068:27f4	projectile_target_ahead	seeker check once a second: target quadrant vs projectile yaw quadrant (returns (q != 0x11) ^ e, an original quirk)
+1068:28a8	projectile_roll_hit	rec +0x1a |= 1; hit (|= 2) unless rand8 > hit probability (targetable objects, def +0x2a & 0x10 skips the roll)
+1068:2a90	projectile_lock_check	every second: a self-guided missile loses its target when it is > 60 deg off the nose
+1068:2b61	projectile_guidance	turn yaw/pitch toward the target by turn rate def +0x18 * dt >> 8; loft to def +0xc until def +0xe away
+1068:3a43	explosion_draw_small	EXPLOSIO face callback, small flash: circle colour 7 (pattern DS:0dce) + 8 red debris triangles (rand_bits)
+1068:3c27	explosion_draw	EXPLOSIO face callback (model 0x547a type-4 face): 6 circles colour 8/7 (patterns DS:0e00, offsets DS:0de8/0df4) + 16 debris triangles
+1068:9239	decoy_pool_clear	
+1068:93c0	decoy_free	
+1068:95de	flare_predraw	model pre-draw hook: flare sphere colour DS:516d from DS:113e[rand_bits(2)], radius DS:516f by age
+1068:9c17	smoke_predraw	model pre-draw hook: smoke puff spheres DS:9a59/9a61/9a69 colours and radii by type/age
+1068:a2fe	enemy_killed_alert	an enemy was destroyed: alert DS:e62a += 20, maybe player detected (rand8 < DS:1dd8[tier]) at the impact point
+1068:aebd	brain_weapon_def	class +0xc + 2 * (brain +0x10 & 0xff): the brain's weapon definition
+1068:aedc	threat_missile_add	launch_weapon: a missile at the player raises DS:e673[seeker]
+1068:af2c	threat_lock_add	ai_vehicle_move: brain targets the player in state 2/3 -> DS:e66b[seeker]++
+1068:af62	threat_lock_remove	DS:e66b[seeker]-- (also from maybe_score_ground_kill)
+1068:afad	threat_illuminate	DS:e64c[def byte 0] = 1, DS:b6b6[...] = clock_sec + 3
+1068:afea	threat_check_rwr_damage	DS:e7f8 (damage byte 0x18) set: all threat counters cleared
+1068:d884	damage_reset	mission start: damage bytes, totals, stick limits d961..d96b, offsets e807/e809, timers 0x7ff0
+1068:dc42	damage_system_can_take	(dmg, entry): weight != 0, hits < flags & 3, flag 0x80 needs dmg >= 40, flag 0x40 needs dmg <= 50
+38bf:031c	crater_pool_init	5 rubble objects (template DS:34b6, model 0x52c6) DS:ba50..ba68 stride 6
+38bf:034b	crater_pool_clear	
+DS:0d74	g_explosion_seq	spawn_explosion counter (explosion record +0xa, varies the debris angles)
+DS:0d8a	g_projectile_last_sec	clock_sec of the last projectiles_update_all (projectile_target_ahead runs once per second)
+DS:0d8c	k_enemy_hit_bonus	byte[tier]: added to the hit probability of non-player launchers
+DS:0d92	k_hardpoint_offsets	s8 {x, z, y}[11] launch offsets per station (fire_weapon)
+DS:0124	g_player_projectile	the player's last launched projectile record (0 when freed)
+DS:e623	g_flare_until	clock_sec + 10 after drop_flare
+DS:e629	g_chaff_until	clock_sec + 10 after drop_chaff
+DS:e650	g_seeker_eff_player	byte[4] seeker effectiveness of the player's weapons (maybe_init_mission_stats ad42, far table 3bb2:002d by year/time)
+DS:e655	g_seeker_eff_enemy	byte[4] the same for enemy launchers (3bb2:0000)
+DS:b6b6	g_threat_illum_until	word[4] clock_sec when DS:e64c[i] goes out
+DS:ba2a	g_damage_total	accumulated player damage, max DS:339a[tier] (2000/1500/1300/1250/1000)
+DS:ba26	g_oil_stop_time	engine stops (fm_damage 1, 100) at this clock_sec after an oil leak
+DS:ba32	g_stick_jitter_next	next stick-offset change (damage byte 0x17)
+DS:ba36	g_wound_death_time	wounded pilot dies at this clock_sec (message 3bc8:0201)
+DS:ba3a	g_damage_table	near ptr = [DS:336c] (DS:3330): 30 {weight, flags} system entries; DS:ba2c = end
+DS:3310	k_damage_cost	byte[30] repair cost per system (* DS:332e / 64 -> DS:e800)
+DS:339a	k_damage_max	s16[tier] player damage capacity
+DS:1d06	k_player_class	"SU-25 STORMOVIK" class record (copied to DS:e44b; Ghidra label 1cc6)
+DS:1d74	k_wreck_class	class given to destroyed objects (maybe_score_ground_kill)
+DS:1e32	k_wreck_models	{model, wreck model} pairs, 0-terminated; default wreck 0x52c6
+DS:0dce	k_explosion_small_pattern	word[5] fill pattern by age (high byte of the colour word, colour 7)
+DS:0e00	k_explosion_big_pattern	word[5] fill pattern by age (colours 8/7)
