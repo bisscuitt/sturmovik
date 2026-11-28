@@ -177,6 +177,10 @@ int view_main(int argc, char **argv)
     uint16_t su25 = model_desc_by_name("su25"), su25sh = model_desc_by_name("su25sh");
     v.player = rworld_add(&w, su25, px, exe_u16(exe_dsa(su25) + 0x28), pz, heading, true);
     v.shadow = rworld_add(&w, su25sh, px, 0, pz, heading, true);
+    /* parked attitude: the flight model holds the Su-25 1 degree nose-up on its gear (pitch 8,
+     * fitted against DOSBox captures; the FM code that sets it is not traced yet) */
+    v.player->pitch = 8;
+    v.player->flags &= ~OBJ_STATIC;
     for (int i = 0; i < sc.n; i++) {
         wobj *o = &sc.o[i];
         int32_t y = (o->y << 8) + exe_u16(exe_dsa(o->desc) + 0x28);
