@@ -472,8 +472,9 @@ static void player_update(game_t *g)
     } else if ((st == FM_CRASHED && before != FM_CRASHED) || hit) {
         if (hit == -1) {
             if (st == FM_GROUND) return;
-        } else if (hit > 0) {
-            /* hit an object: (object +2 & 0x800) targetable -> mission_notify_kill + score */
+        } else if (hit > 0 && (collide_flags((uint16_t)hit) & 0x800)) {
+            /* flew into a targetable object: mission_notify_kill + maybe_score_ground_kill
+             * 1068:b02b (scoring: weapons stage) */
             mission_notify_kill((uint16_t)hit);
         }
         sfx_play(0x4dc);
@@ -1145,7 +1146,8 @@ bool game_run(framebuffer *fb)
             (int)(fm_y(&g->fm) >> 8), (int)(fm_z(&g->fm) >> 8));
     cockpit_free();
     g_career.ditched = g->ejected;
-    mission_end_input in = {fm_x(&g->fm), fm_z(&g->fm), fm_status(&g->fm), true, 0x7fff, 0x7fff};
+    /* DS:e60a is set by player_detection_update 1068:a13f (the AI stage): not yet */
+    mission_end_input in = {fm_x(&g->fm), fm_z(&g->fm), fm_status(&g->fm), false, 0x7fff, 0x7fff};
     mission_evaluate_end(&in);
     collide_free();
     world_free(g);
