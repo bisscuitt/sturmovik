@@ -21,6 +21,11 @@ typedef struct {
     uint8_t *link;           /* nv link bytes (0xff = absolute) */
     uint32_t face_at[MODEL_MAX_FACES];  /* image offset of each face record */
     uint8_t color[MODEL_MAX_FACES];     /* face colour: PNT VGA colour remapped like 1ec0:5a20 */
+    int16_t ref[MODEL_MAX_FACES];       /* face index of each face's +1 reference (-1 = none) */
+    int npoly;               /* header +0xc */
+    bool wide;               /* PNT h0 byte k & 8: 32-bit compiled transform */
+    int e069;                /* largest k <= 14 with 2^k <= max |coord| (-1 if all 0) */
+    int8_t (*dig)[3][16];    /* per vertex, per axis CSD digits (codegen_to_csd + optimize) */
 } msub;
 
 typedef struct {

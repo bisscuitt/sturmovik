@@ -7,12 +7,14 @@
 #include "pic.h"
 #include "platform.h"
 #include "screens.h"
+#include "view.h"
 
 static framebuffer g_fb;
 
 static void usage(void)
 {
-    fprintf(stderr, "usage: sturmovik [--data DIR] [--headless] [--shot OUT.ppm] [--pic NAME.PIC] [--screen protect] [--seed N]\n");
+    fprintf(stderr, "usage: sturmovik [--data DIR] [--headless] [--shot OUT.ppm] [--pic NAME.PIC] [--screen protect] [--seed N]\n"
+                    "       sturmovik --view [--help]   3D world viewer (see view.c)\n");
 }
 
 int main(int argc, char **argv)
@@ -20,6 +22,8 @@ int main(int argc, char **argv)
     const char *data = "su25", *shot = NULL, *picname = "LOAD2.PIC", *screen = NULL;
     unsigned seed = 1;
     bool headless = false;
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--view")) return view_main(argc, argv);
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
         else if (!strcmp(argv[i], "--headless")) headless = true;

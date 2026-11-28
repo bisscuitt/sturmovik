@@ -78,6 +78,51 @@ static uint32_t face_size(uint32_t f)
     }
 }
 
+/* model_compile 5c42: per-vertex canonical-signed-digit decomposition of the delta to the
+ * link vertex (codegen_to_csd c050 + codegen_optimize_csd bfd4). */
+static void build_csd(msub *s)
+{
+    int mx = 0;
+    for (int i = 0; i < s->nv; i++)
+        for (int c = 0; c < 3; c++) {
+            int a = s->v[i][c] < 0 ? -s->v[i][c] : s->v[i][c];
+            if (a > mx) mx = a;
+        }
+    int e = -1;
+    for (int k = 0; k <= 14; k++)
+        if ((1 << k) <= mx) e = k;
+    s->e069 = e;
+    s->dig = calloc((size_t)(s->nv ? s->nv : 1), sizeof *s->dig);
+    for (int i = 0; i < s->nv; i++)
+        for (int c = 0; c < 3; c++) {
+            int8_t *dig = s->dig[i][c];
+            int16_t d = s->v[i][c];
+            if (s->link[i] != 0xff && s->link[i] < s->nv) d = (int16_t)(d - s->v[s->link[i]][c]);
+            if (!d || e < 0) continue;
+            int sg = d < 0 ? -1 : 1;
+            unsigned u = (uint16_t)(d < 0 ? -d : d);
+            for (int k = 0; k < 16; k++)
+                if (u >> k & 1) {
+                    if (k <= e) dig[k] = (int8_t)sg;
+                    else dig[e] = (int8_t)(dig[e] + sg * (k - e + 1));
+                }
+            for (int j0 = 0; j0 < e;) {
+                if (!dig[j0]) { j0++; continue; }
+                int h = dig[j0] < 0 ? -1 : 1, j = j0, n = 0;
+                while (j < e) {
+                    j++;
+                    n++;
+                    if (!dig[j] || (dig[j] < 0 ? -1 : 1) != h) break;
+                }
+                if (n >= 3) {
+                    dig[j0] = (int8_t)(dig[j0] - 2 * h);
+                    for (int m = j0 + 1; m < j; m++) dig[m] = (int8_t)(dig[m] - h);
+                    dig[j] = (int8_t)(dig[j] + h);
+                } else j0++;
+            }
+        }
+}
+
 model *model_get(uint16_t desc)
 {
     int slot = desc_slot(desc);
@@ -128,6 +173,10 @@ model *model_get(uint16_t desc)
             s->color[i] = c;
             f += face_size(f);
         }
+        for (int i = 0; i < s->nf && i < MODEL_MAX_FACES; i++) s->ref[i] = (int16_t)msub_face_index(s, exe_u16(s->face_at[i] + 1));
+        s->npoly = exe_u8(s->hdr + 0xc);
+        s->wide = (h[0] >> (8 * k)) & 8;
+        build_csd(s);
         s->present = true;
     }
     free(p);
@@ -140,7 +189,7 @@ void model_free_all(void)
     for (int i = 0; i < NDESC; i++) {
         model *m = g_models[i];
         if (!m) continue;
-        for (int k = 0; k < 2; k++) { free(m->sub[k].v); free(m->sub[k].link); }
+        for (int k = 0; k < 2; k++) { free(m->sub[k].v); free(m->sub[k].link); free(m->sub[k].dig); }
         free(m);
         g_models[i] = NULL;
     }

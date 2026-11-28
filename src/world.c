@@ -174,11 +174,27 @@ uint16_t wtype_descriptor(uint8_t type, int *kind)
     return 0;
 }
 
-static unsigned g_seed;
-static int rnd(int n)
+/* Game RNG (1ec0:8ed8..8f5e): 16-bit Galois LFSR, seed DS:0796, taps 0xb400. */
+static uint16_t g_seed;
+static unsigned rand_bits(int n) /* rand_bits 1ec0:8f08 */
 {
-    g_seed = g_seed * 1103515245u + 12345u;
-    return n > 0 ? (int)((g_seed >> 16) % (unsigned)n) : 0;
+    unsigned v = 0;
+    while (n--) {
+        unsigned b = g_seed & 1;
+        g_seed >>= 1;
+        if (b) g_seed ^= 0xb400;
+        v = v << 1 | b;
+    }
+    return v & 0xffff;
+}
+static int rnd(int n) /* random 1ec0:8f5e: 0..n-1 by rejection */
+{
+    if (n <= 0) return 0;
+    int bits = 1;
+    for (unsigned lim = 2; (unsigned)n > lim; lim <<= 1) bits++;
+    unsigned v;
+    do v = rand_bits(bits); while (v >= (unsigned)n);
+    return (int)v;
 }
 
 static void add(wscene *sc, uint8_t type, int32_t x, int32_t y, int32_t z, uint16_t h, bool target)
@@ -241,7 +257,7 @@ static void place_file(wscene *sc, wfile *f, wfile *locs, int variant, int tier)
 int wscene_build(wscene *sc, wfile *world, wfile *mission, int variant, int tier, unsigned seed)
 {
     memset(sc, 0, sizeof *sc);
-    g_seed = seed;
+    g_seed = (uint16_t)(seed ? seed : 1);
     if (world) {
         for (int i = 0; i < world->nloc; i++) world->loc[i].used = false;
         place_file(sc, world, world, variant, tier);
