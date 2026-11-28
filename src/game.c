@@ -521,6 +521,7 @@ static void set_view_mode(game_t *g, int mode) /* 1068:1593 */
     }
     g->cockpit_hud = !g->ejected && g->view_mode == VIEW_COCKPIT;
     g->look_pitch = g->look_yaw = 0;
+    hud_look_reset(); /* DS:e6e5 = 1 */
 }
 
 static void rot2d(int a, int32_t *x, int32_t *z)
@@ -895,6 +896,7 @@ static bool handle_key(game_t *g, int k)
         if (g_career.detail != detail) world_rebuild(g); /* set_detail_level + apply_detail_level */
         game_clock_resync();
         cockpit_reset(g);
+        hud_look_reset(); /* 1068:04e7 */
         return true;
     }
     case ' ': /* fire_weapon 1068:33dd (weapons stage) */
@@ -1191,6 +1193,7 @@ bool game_run(framebuffer *fb)
             (int)(fm_y(&g->fm) >> 8), (int)(fm_z(&g->fm) >> 8));
     sound_shutdown(); /* sound_stop 2ea2:00aa, sound_shutdown 3402:00ed (1068:03b2) */
     cockpit_free();
+    hud_free();
     g_career.ditched = g->ejected;
     /* DS:e60a is set by player_detection_update 1068:a13f (the AI stage): not yet */
     mission_end_input in = {fm_x(&g->fm), fm_z(&g->fm), fm_status(&g->fm), false, 0x7fff, 0x7fff};
