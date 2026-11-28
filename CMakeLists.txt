@@ -33,6 +33,7 @@ add_executable(sturmovik
     src/missiontool.c
     src/fm.c
     src/game.c
+    src/help.c
     src/hud.c
     src/cockpit.c
     src/collide.c

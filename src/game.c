@@ -28,6 +28,7 @@
 #include "fixmath.h"
 #include "frontend.h"
 #include "gfx.h"
+#include "help.h"
 #include "hud.h"
 #include "input.h"
 #include "menu.h"
@@ -113,7 +114,7 @@ static const struct {
     {"End", 0x4f00}, {"PgUp", 0x4900}, {"PgDn", 0x5100}, {"Kp5", 0x4c00}, {"KpMinus", 0x4a00},
     {"KpPlus", 0x4e00}, {"F1", 0x3b00}, {"F2", 0x3c00}, {"F3", 0x3d00}, {"F4", 0x3e00},
     {"F5", 0x3f00}, {"F6", 0x4000}, {"F7", 0x4100}, {"F8", 0x4200}, {"F9", 0x4300},
-    {"F10", 0x4400}, {"sF4", 0x3e02}, {"sF5", 0x3f02}, {"sF6", 0x4002}, {"sF9", 0x4302},
+    {"F10", 0x4400}, {"F12", 0x8600}, {"sF4", 0x3e02}, {"sF5", 0x3f02}, {"sF6", 0x4002}, {"sF9", 0x4302},
     {"CtrlC", 0x03}, {"CtrlP", 0x10}, {"CtrlQ", 0x11}, {"CtrlR", 0x12}, {"Comma", ','},
 };
 
@@ -983,6 +984,7 @@ static bool handle_key(game_t *g, int k)
         g->stick_x = 0;
         return true;
     case 0x4c01: g->look_pitch = g->look_yaw = 0; return true;
+    case KEY_F12: help_show(g); return true; /* key help overlay (port addition) */
     case 0x3b00: set_view_mode(g, VIEW_COCKPIT); return true;
     case 0x3c00: set_view_mode(g, VIEW_REVERSE); return true;
     case 0x3d00: /* F3: the campaign map (in the cockpit: panel off, map, panel on via the queue) */
