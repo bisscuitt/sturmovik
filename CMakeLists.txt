@@ -36,6 +36,7 @@ src/geom.c
 src/weapons.c
 src/damage.c
     src/game.c
+    src/help.c
     src/hud.c
     src/cockpit.c
     src/collide.c

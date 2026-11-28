@@ -158,6 +158,8 @@ bool plat_poll_dos(int *key_out)
 static int pc_scan(SDL_Scancode sc)
 {
     if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F10) return 0x3b + (sc - SDL_SCANCODE_F1);
+    if (sc == SDL_SCANCODE_F11) return 0x85; /* BIOS extended codes */
+    if (sc == SDL_SCANCODE_F12) return 0x86;
     switch (sc) {
     case SDL_SCANCODE_HOME: case SDL_SCANCODE_KP_7: return 0x47;
     case SDL_SCANCODE_UP: case SDL_SCANCODE_KP_8: return 0x48;

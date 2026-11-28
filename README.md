@@ -45,7 +45,7 @@ Without `--wav` they play through the default audio device. The vendored Nuked O
 Pilots are saved to `$XDG_CONFIG_HOME/sturmovik/su25.cfg` (`--cfg FILE` to override); the files in `su25/` are never written.
 
 ## Controls
-Run `./build/cmake/sturmovik --data su25` and the game starts at the pilot roster. Menus show their keys on screen.
+Run `./build/cmake/sturmovik --data su25` and the game starts at the pilot roster. Menus show their keys on screen; in flight, **F12** shows this table over the paused game.
 
 **Flying (keyboard, as the original)**
 | Key | Action |
