@@ -1,8 +1,11 @@
+#define _POSIX_C_SOURCE 200809L /* sigaction */
 #include "platform.h"
 
 #include <SDL3/SDL.h>
 #include <math.h>
+#include <signal.h>
 #include <stdio.h>
+#include <unistd.h>
 
 #include "controls.h"
 
@@ -21,6 +24,26 @@ static void pad_open_first(void);
 static bool pad_device_event(const SDL_Event *e);
 static int pad_event_code(const SDL_Event *e, bool menu);
 
+/* SDL turns SIGINT/SIGTERM into a quit event, which only works while the game polls input.
+ * A second signal ends the process at once, so a stuck loop can still be Ctrl-C'd. */
+static struct sigaction g_sdl_sigint, g_sdl_sigterm;
+static volatile sig_atomic_t g_signals;
+static void on_signal(int sig)
+{
+    if (++g_signals >= 2) _exit(128 + sig);
+    const struct sigaction *prev = sig == SIGINT ? &g_sdl_sigint : &g_sdl_sigterm;
+    if (!(prev->sa_flags & SA_SIGINFO) && prev->sa_handler != SIG_DFL && prev->sa_handler != SIG_IGN) prev->sa_handler(sig);
+    else _exit(128 + sig);
+}
+static void install_signal_fallback(void)
+{
+    struct sigaction sa = {0};
+    sa.sa_handler = on_signal;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, &g_sdl_sigint);
+    sigaction(SIGTERM, &sa, &g_sdl_sigterm);
+}
+
 int plat_init(const char *title, int scale, bool headless)
 {
     g_headless = headless;
@@ -32,6 +55,7 @@ int plat_init(const char *title, int scale, bool headless)
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return -1;
     }
+    install_signal_fallback();
     if (headless) return 0;
     SDL_InitSubSystem(SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK); /* optional: pads/flight sticks */
     int ww = g_win_w > 0 ? g_win_w : SCREEN_W * scale, wh = g_win_h > 0 ? g_win_h : SCREEN_H * scale * 6 / 5;
