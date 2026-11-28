@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare the HUD pixels of a reference capture and a port frame.
 
-    hudcmp.py REF.png NEW.(png|ppm) [--rect x0,y0,x1,y1] [--color R,G,B] [--out CMP.png]
+    hudcmp.py REF.png NEW.(png|ppm) [--rect x0,y0,x1,y1] [--color R,G,B] [--newcolor R,G,B] [--out CMP.png]
 
 A pixel counts as HUD if it has the HUD colour (default the yellow 255,255,85) in either image,
 inside the rectangle (default: the 3D view of the cockpit layout 0,0,319,130). Prints
@@ -15,6 +15,7 @@ ap.add_argument('ref')
 ap.add_argument('new')
 ap.add_argument('--rect', default='0,0,319,130')
 ap.add_argument('--color', default='255,255,85')
+ap.add_argument('--newcolor', help='HUD colour in NEW (default: --color)')
 ap.add_argument('--out')
 ap.add_argument('--tol', type=int, default=12)
 a = ap.parse_args()
@@ -22,10 +23,11 @@ ref = Image.open(a.ref).convert('RGB')
 new = Image.open(a.new).convert('RGB')
 x0, y0, x1, y1 = map(int, a.rect.split(','))
 col = tuple(map(int, a.color.split(',')))
+ncol = tuple(map(int, (a.newcolor or a.color).split(',')))
 
 
-def hud(p):
-    return all(abs(p[i] - col[i]) <= a.tol for i in range(3))
+def hud(p, c=col):
+    return all(abs(p[i] - c[i]) <= a.tol for i in range(3))
 
 
 R = ref.load()
@@ -35,7 +37,7 @@ dimg = Image.new('RGB', ref.size)
 D = dimg.load()
 for y in range(y0, y1 + 1):
     for x in range(x0, x1 + 1):
-        hr, hn = hud(R[x, y]), hud(N[x, y])
+        hr, hn = hud(R[x, y]), hud(N[x, y], ncol)
         nr += hr
         nn += hn
         if hr != hn:
