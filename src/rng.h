@@ -6,6 +6,8 @@
 #include <stdint.h>
 
 void rng_seed(uint16_t seed);
+/* current LFSR state (DS:0796) */
+uint16_t rng_get_seed(void);
 /* n bits, MSB first, as rand_bits(n) */
 unsigned rng_bits(int n);
 /* uniform 0..n-1 by rejection, as random(n) */

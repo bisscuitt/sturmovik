@@ -7,6 +7,7 @@ static int g_picks[256];
 static int g_npicks, g_pos;
 
 void rng_seed(uint16_t seed) { g_seed = seed ? seed : 1; }
+uint16_t rng_get_seed(void) { return g_seed; }
 
 void rng_script(const char *s)
 {
