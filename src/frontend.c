@@ -7,6 +7,7 @@
 
 #include "career.h"
 #include "ealib.h"
+#include "fixmath.h"
 #include "game.h"
 #include "gfx.h"
 #include "input.h"
@@ -709,6 +710,15 @@ static void map_draw_waypoint(int n, int32_t x, int32_t z)
     gfx_blit(&g_misc, n * 8 + 0x18, 0x20, 8, 7, mx, my);
 }
 
+/* the player object DS:011c for the in-flight map: position (+6/+0xe) and heading (+0x12) */
+static bool g_map_have_player;
+static int32_t g_map_px, g_map_pz;
+static int g_map_phdg;
+void map_set_player(int32_t x, int32_t z, int heading)
+{
+    g_map_have_player = true, g_map_px = x, g_map_pz = z, g_map_phdg = heading;
+}
+
 bool show_mission_map(bool briefing)
 {
     if (!ensure_mission()) return false;
@@ -724,9 +734,13 @@ bool show_mission_map(bool briefing)
     if (briefing) {
         k = ui_wait_key();
     } else {
-        /* in flight: blink the player marker (misc 8x7 at (heading/45 deg * 8, 0x35)) every 64 ticks */
+        /* in flight (2f5e:1ba8): blink the player marker every 64 ticks at the player's position;
+         * frame = angle_norm(0xb0 - heading) / 8 / 45 (8 headings, misc 8x7 at (frame * 8, 0x35)) */
         int mx, my;
-        world_to_map_xy(g_mis.obj ? g_mis.obj[0].x : g_mis.start[0], g_mis.obj ? g_mis.obj[0].z : g_mis.start[2], &mx, &my);
+        int32_t wx = g_map_have_player ? g_map_px : g_mis.obj ? g_mis.obj[0].x : g_mis.start[0];
+        int32_t wz = g_map_have_player ? g_map_pz : g_mis.obj ? g_mis.obj[0].z : g_mis.start[2];
+        int frame = g_map_have_player ? (fx_angle_norm(0xb0 - g_map_phdg) >> 3) / 45 : 0;
+        world_to_map_xy(wx, wz, &mx, &my);
         static uint8_t under[7 * 32];
         uint8_t *px = gfx_pixels();
         int bx = mx & 0xfff0;
@@ -738,7 +752,7 @@ bool show_mission_map(bool briefing)
             bool phase = (input_ticks_ms() * 256 / 1000) & 0x40;
             if (phase != shown) {
                 shown = !shown;
-                if (shown) gfx_blit(&g_misc, 0, 0x35, 8, 7, mx, my);
+                if (shown) gfx_blit(&g_misc, frame * 8, 0x35, 8, 7, mx, my);
                 else
                     for (int j = 0; j < 7; j++)
                         for (int i = 0; i < 32; i++)

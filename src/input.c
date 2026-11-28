@@ -21,6 +21,7 @@ static const struct {
     {"Up", KEY_UP},       {"Down", KEY_DOWN},    {"Left", KEY_LEFT},    {"Right", KEY_RIGHT},
     {"PgUp", KEY_PGUP},   {"PgDn", KEY_PGDN},    {"Home", KEY_HOME},    {"End", KEY_END},
     {"KpMinus", KEY_KPMINUS}, {"KpPlus", KEY_KPPLUS}, {"Comma", ','}, {"Space", ' '},
+    {"Idle", -1}, /* a poll with no key (16 ms pass), for screens that animate while waiting */
 };
 
 static void push(int k)
@@ -90,7 +91,12 @@ static int scripted(void)
 
 int input_wait_key(void)
 {
-    if (!g_interactive) return scripted();
+    if (!g_interactive) {
+        int k;
+        while ((k = scripted()) == -1) {
+        }
+        return k;
+    }
     for (;;) {
         plat_present(g_fb);
         int k;
@@ -111,7 +117,8 @@ int input_poll_key(void)
 {
     if (!g_interactive) {
         g_fake_ms += 16;
-        return scripted();
+        int k = scripted();
+        return k == -1 ? 0 : k;
     }
     plat_present(g_fb);
     int k;

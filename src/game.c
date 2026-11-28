@@ -1244,7 +1244,8 @@ static bool handle_key(game_t *g, int k)
         }
         shake_reset(g); /* 1068:07ba */
         sound_mute();
-        if (!headless()) show_mission_map(false);
+        map_set_player(g->player->x, g->player->z, g->player->yaw);
+        if (!headless() || getenv("SU_MAP_HEADLESS")) show_mission_map(false); /* env: test aid, the map shot ends the run */
         sound_unmute();
         game_clock_resync();
         return true;

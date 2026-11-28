@@ -12,7 +12,8 @@ bool roster_screen(void);            /* 2f5e:2266; true = Enter (pilot accepted)
 bool pravda_screen(void);            /* 2f5e:17ad; true = Enter */
 bool mission_select_screen(void);    /* 2f5e:111e; true = Enter */
 bool briefing_screen(void);          /* 1068:7494 -> 2f5e:0126 (text pages only) */
-bool show_mission_map(bool briefing);/* 2f5e:1ba8 */
+bool show_mission_map(bool briefing);
+void map_set_player(int32_t x, int32_t z, int heading); /* in-flight marker: the player object *//* 2f5e:1ba8 */
 bool weapons_loadout_screen(void);   /* 2f5e:3616 (map preview, then the loadout) */
 /* weapons loadout without the map preview (for --screen weapons) */
 bool weapons_loadout_only(void);
