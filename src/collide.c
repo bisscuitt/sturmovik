@@ -383,6 +383,11 @@ void collide_set_desc(uint16_t id, uint16_t desc)
     collide_obj *o = obj(id);
     if (o && o->group < 0) o->desc = desc;
 }
+void collide_set_class(uint16_t id, uint16_t cls)
+{
+    collide_obj *o = obj(id);
+    if (o && o->group < 0) o->cls = cls;
+}
 void collide_set_pos(uint16_t id, int32_t x, int32_t y, int32_t z, int heading)
 {
     collide_obj *o = obj(id);

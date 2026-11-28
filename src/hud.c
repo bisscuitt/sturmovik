@@ -372,6 +372,8 @@ void hud_message(const char *text_, int seconds) /* hud_message_set 1068:b7ff */
 uint16_t hud_color_word(void) { return H.color; }
 void hud_look_reset(void) { H.look_dirty = true; }
 void hud_set_damage(uint8_t level) { H.damage = level; }
+void hud_set_color(int idx) { H.color_idx = (int16_t)idx; H.color = (uint16_t)(0xff00 | (idx & 0xff)); }
+void hud_look_pos(int *x, int *y) { *x = H.look_sx; *y = H.look_sy; }
 
 void hud_color_next(void)
 {

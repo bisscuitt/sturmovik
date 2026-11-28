@@ -29,6 +29,7 @@ void collide_set_dead(uint16_t obj_id, bool dead); /* clears / sets the active f
 void collide_set_flags(uint16_t obj_id, uint16_t flags);
 uint16_t collide_flags(uint16_t obj_id);
 void collide_set_desc(uint16_t obj_id, uint16_t desc); /* e.g. a wreck model */
+void collide_set_class(uint16_t obj_id, uint16_t cls); /* brain word 0 (wreck class 0x1d74) */
 void collide_set_pos(uint16_t obj_id, int32_t x, int32_t y, int32_t z, int heading);
 
 /* maybe_collide_segment_world 32e6:014e (Pascal far, 13 words). */

@@ -315,8 +315,7 @@ static bool load_scenario_file(bool keep_blob, bool keep_tables, const char *nam
         case 0x85: populate(); continue;
         case 0x81: case 0x86: rd8(&r); continue;
         case 0x88:
-            for (int i = 0; i < 3; i++) m->bounds[i] = rd24(&r);
-            rd24(&r);
+            for (int i = 0; i < 4; i++) m->bounds[i] = rd24(&r);
             continue;
         case 0x89: m->flag_e35f = false; continue;
         case 0x8a: m->no_score = true; continue;

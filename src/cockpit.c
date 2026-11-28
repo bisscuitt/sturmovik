@@ -430,7 +430,7 @@ static bool on_scope(const robj *o)
     return false;
 }
 
-/* class record of each renderer object (world_create_object 1068:4234 gives class objects the
+/* mission id of each renderer object (for its class record) (world_create_object 1068:4234 gives class objects the
  * flags class+2 | 0x801 on top of the descriptor's; the RWR wants 0x2000 = shows on the scope) */
 static uint16_t *s_cls;
 static int s_ncls;
@@ -447,11 +447,13 @@ static uint16_t cls_of(const robj *o)
         for (int i = 1; i < s_g->nobjmap; i++) {
             robj *r = s_g->objmap[i];
             const mis_obj *m = mission_obj((uint16_t)i);
-            if (r && m && r >= w->pool && r < w->pool + w->npool) s_cls[r - w->pool] = m->cls;
+            if (r && m && r >= w->pool && r < w->pool + w->npool) s_cls[r - w->pool] = (uint16_t)i;
         }
     }
     long k = o - w->pool;
-    return k >= 0 && k < s_ncls ? s_cls[k] : 0;
+    /* the mission id; the class is read live (a destroyed object gets the wreck class 0x1d74) */
+    const mis_obj *m = k >= 0 && k < s_ncls && s_cls[k] ? mission_obj(s_cls[k]) : NULL;
+    return m ? m->cls : 0;
 }
 
 static uint16_t obj_flags(const robj *o)
@@ -1175,6 +1177,8 @@ void cockpit_reset(game_t *g) /* c792 */
     lamp_caches_reset();
     s_rwr.next = s_hz.next = s_cmp.next = clock_now();
 }
+
+void cockpit_rwr_add(robj *o) { if (s_g && s_loaded) contact_add(o); } /* launch_weapon 1068:2334 -> bdb1 */
 
 void cockpit_break_display(int which) /* c688 */
 {

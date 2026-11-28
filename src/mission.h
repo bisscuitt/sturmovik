@@ -70,7 +70,7 @@ typedef struct {
     int variant;           /* DS:b4a6 = random(n) */
     int variant3, variant3_count; /* 0x83: DS:b4a2 / b4a4 (position mode 3) */
     uint8_t cmd82;         /* DS:e5d0 */
-    int32_t bounds[3];     /* 0x88: DS:e61f/e625/e62b (4th value dropped) */
+    int32_t bounds[4];     /* 0x88: DS:e61f/e625/e62b/e633 x min, x max, z min, z max (player_detected_test 1068:a0f8) */
     bool flag_e35f;        /* set to 1 by mission_init, 0x89 clears it */
     bool no_score;         /* 0x8a: DS:e614 (+ DS:00e0); evaluate_mission_end scores 0 (FREE.S) */
     bool debrief_flag;     /* 0x8b: DS:e3c5; debrief even when dead, square instead of brag (SHIP.S) */
