@@ -47,8 +47,9 @@ typedef struct {
     int8_t slot;           /* attr 0x86, -1 if none */
     int16_t group;         /* populated group (1068:8fa5 group_begin), -1 if none */
     uint8_t wake;          /* brain +0xa: rand_bits(4) from world_create_object */
-    uint16_t script_len;   /* attr 0x89: per-object AI script (raw; 1068:8074 resolves slot refs) */
-    const uint8_t *script;
+    uint8_t brain_r12;     /* brain +0x12 (weapon timer): rand_bits(4) of maybe_ai_init_brain 4336 */
+    uint16_t script_len;   /* attr 0x89: per-object AI script, slot references resolved (1068:8074) */
+    const uint8_t *script; /* points into g_mis.scripts */
 } mis_obj;
 
 typedef struct {
@@ -70,7 +71,7 @@ typedef struct {
     int variant;           /* DS:b4a6 = random(n) */
     int variant3, variant3_count; /* 0x83: DS:b4a2 / b4a4 (position mode 3) */
     uint8_t cmd82;         /* DS:e5d0 */
-    int32_t bounds[3];     /* 0x88: DS:e61f/e625/e62b (4th value dropped) */
+    int32_t bounds[4];     /* 0x88: x min/max, z min/max (DS:e61f/e625/e62b/e633): the AI's zone */
     bool flag_e35f;        /* set to 1 by mission_init, 0x89 clears it */
     bool no_score;         /* 0x8a: DS:e614 (+ DS:00e0); evaluate_mission_end scores 0 (FREE.S) */
     bool debrief_flag;     /* 0x8b: DS:e3c5; debrief even when dead, square instead of brag (SHIP.S) */
@@ -101,6 +102,9 @@ typedef struct {
     mis_obj *obj;
     int nobj, capobj;
     int ngroups;
+    /* resolved 0x89 scripts (storage for mis_obj.script) */
+    uint8_t *scripts;
+    int scripts_len, scripts_cap;
     /* overlay */
     uint8_t *blob;         /* DS:0e80 */
     int blob_len;
