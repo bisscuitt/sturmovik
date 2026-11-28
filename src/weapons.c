@@ -673,10 +673,12 @@ static void detonate(bool direct, const s32 hit[3], int obj, proj *p)
                 damage_player_hit(g, dmg);
                 if (dmg >= 0x32) {
                     sfx_play(SFX_EXPLOSION);
-                    loud = true; /* + shake_x_start(0x80) (screen shake: not ported) */
+                    loud = true;
+                    game_shake_start(g, 0, 0x80); /* shake_x_start 382d:01e3 */
                 } else if (dmg >= 5) {
                     sfx_play(kind ? SFX_HIT : SFX_HIT_NEAR);
-                    loud = true; /* + shake_y_start(0x80) */
+                    loud = true;
+                    game_shake_start(g, 1, 0x80); /* shake_y_start 382d:020f */
                 }
             }
         } else {

@@ -93,6 +93,15 @@ typedef struct {
      * need goes in these sections, append-only) */
     /* -- hud: -- */
     /* -- cockpit: -- */
+    /* -- screen shake (seg 382d): -- */
+    uint32_t shake_until[2]; /* DS:30c6 (x) / 30ca (y): game clock end */
+    uint8_t shake_ph[2];     /* DS:30c4 (x, 0/1) / 30c5 (y, 0/0xff) */
+    uint32_t shake_tick;     /* clock of the last 8-tick toggle step */
+    /* -- aircraft shadow pool (1068:9e16 / 9e9e): -- */
+    robj *ac_shadow[5];      /* DS:b69e..b6ae {shadow object, owner} slots */
+    uint16_t ac_shadow_owner[5]; /* owner mission object id, 0 = free */
+    uint8_t ac_shadow_detail;    /* DS:b6b2 */
+    uint16_t ac_shadow_sec;      /* DS:1d8c */
 } game_t;
 
 extern game_t g_game;
@@ -124,6 +133,9 @@ void game_zoom(game_t *g, int dir);
 
 /* player_crash_begin 1068:9862 (damage: killed by hits or wounds) */
 void game_player_crash(game_t *g, bool from_air);
+/* shake_x_start 382d:01e3 (axis 0) / shake_y_start 020f (axis 1): shake the screen until
+ * clock + ticks (the end only moves later) */
+void game_shake_start(game_t *g, int axis, int ticks);
 
 /* HUD messages (hud_message_4s / _n): text shown in the HUD message line for `seconds`. */
 void game_message(const char *text, int seconds);
