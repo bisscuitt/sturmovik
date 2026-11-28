@@ -32,6 +32,11 @@ add_executable(sturmovik
     src/overlay.c
     src/missiontool.c
     src/fm.c
+    src/game.c
+    src/hud.c
+    src/cockpit.c
+    src/collide.c
+    src/menu.c
 )
 target_compile_options(sturmovik PRIVATE -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(sturmovik PRIVATE SDL3::SDL3 m)

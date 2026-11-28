@@ -7,6 +7,8 @@ static SDL_Window *g_win;
 static SDL_Renderer *g_ren;
 static SDL_Texture *g_tex;
 static bool g_headless;
+static SDL_Gamepad *g_pad;
+static SDL_Joystick *g_joy;
 
 int plat_init(const char *title, int scale, bool headless)
 {
@@ -20,6 +22,7 @@ int plat_init(const char *title, int scale, bool headless)
         return -1;
     }
     if (headless) return 0;
+    SDL_InitSubSystem(SDL_INIT_GAMEPAD); /* optional: analogue stick in flight */
     if (!SDL_CreateWindowAndRenderer(title, SCREEN_W * scale, SCREEN_H * scale * 6 / 5, SDL_WINDOW_RESIZABLE, &g_win, &g_ren)) {
         fprintf(stderr, "SDL window: %s\n", SDL_GetError());
         return -1;
@@ -33,6 +36,10 @@ int plat_init(const char *title, int scale, bool headless)
 
 void plat_shutdown(void)
 {
+    if (g_pad) SDL_CloseGamepad(g_pad);
+    if (g_joy) SDL_CloseJoystick(g_joy);
+    g_pad = NULL;
+    g_joy = NULL;
     if (g_tex) SDL_DestroyTexture(g_tex);
     if (g_ren) SDL_DestroyRenderer(g_ren);
     if (g_win) SDL_DestroyWindow(g_win);
@@ -113,6 +120,104 @@ bool plat_poll_dos(int *key_out)
         if (e.type == SDL_EVENT_KEY_DOWN && !*key_out) *key_out = dos_code(e.key.key, e.key.mod);
     }
     return true;
+}
+
+/* PC set-1 scancode for the keys kbd_get_key_nowait reports as scan<<8 (0x3b..0x53) */
+static int pc_scan(SDL_Scancode sc)
+{
+    if (sc >= SDL_SCANCODE_F1 && sc <= SDL_SCANCODE_F10) return 0x3b + (sc - SDL_SCANCODE_F1);
+    switch (sc) {
+    case SDL_SCANCODE_HOME: case SDL_SCANCODE_KP_7: return 0x47;
+    case SDL_SCANCODE_UP: case SDL_SCANCODE_KP_8: return 0x48;
+    case SDL_SCANCODE_PAGEUP: case SDL_SCANCODE_KP_9: return 0x49;
+    case SDL_SCANCODE_KP_MINUS: return 0x4a;
+    case SDL_SCANCODE_LEFT: case SDL_SCANCODE_KP_4: return 0x4b;
+    case SDL_SCANCODE_KP_5: return 0x4c;
+    case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_KP_6: return 0x4d;
+    case SDL_SCANCODE_KP_PLUS: return 0x4e;
+    case SDL_SCANCODE_END: case SDL_SCANCODE_KP_1: return 0x4f;
+    case SDL_SCANCODE_DOWN: case SDL_SCANCODE_KP_2: return 0x50;
+    case SDL_SCANCODE_PAGEDOWN: case SDL_SCANCODE_KP_3: return 0x51;
+    case SDL_SCANCODE_INSERT: case SDL_SCANCODE_KP_0: return 0x52;
+    case SDL_SCANCODE_DELETE: case SDL_SCANCODE_KP_PERIOD: return 0x53;
+    default: return 0;
+    }
+}
+
+static int game_code(const SDL_KeyboardEvent *k)
+{
+    int sc = pc_scan(k->scancode);
+    if (sc) return sc << 8 | ((k->mod & SDL_KMOD_CTRL) ? 1 : (k->mod & SDL_KMOD_SHIFT) ? 2 : 0);
+    int c = dos_code(k->key, k->mod);
+    return c > 0xff ? 0 : c;
+}
+
+/* gamepad buttons -> the keys they stand for */
+static int pad_code(int button)
+{
+    switch (button) {
+    case SDL_GAMEPAD_BUTTON_SOUTH: return ' ';           /* fire */
+    case SDL_GAMEPAD_BUTTON_EAST: return 0x0d;           /* next target */
+    case SDL_GAMEPAD_BUTTON_WEST: return 'g';            /* gear */
+    case SDL_GAMEPAD_BUTTON_NORTH: return 'b';           /* wheel brakes */
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return 'q';   /* previous weapon */
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return 'w';  /* next weapon */
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return '6';         /* throttle +5% */
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return '`';       /* throttle -5% */
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return 'v';       /* airbrake */
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return 'z';      /* next waypoint */
+    case SDL_GAMEPAD_BUTTON_BACK: return 0x1b;           /* menu */
+    case SDL_GAMEPAD_BUTTON_START: return 0x10;          /* Ctrl-P pause */
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return 0x3f00;   /* F5 chase */
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return 0x3b00;  /* F1 cockpit */
+    default: return 0;
+    }
+}
+
+bool plat_poll_game(int *key_out)
+{
+    SDL_Event e;
+    *key_out = 0;
+    while (SDL_PollEvent(&e)) {
+        switch (e.type) {
+        case SDL_EVENT_QUIT: return false;
+        case SDL_EVENT_KEY_DOWN: *key_out = game_code(&e.key); break;
+        case SDL_EVENT_GAMEPAD_ADDED:
+            if (!g_pad) g_pad = SDL_OpenGamepad(e.gdevice.which);
+            break;
+        case SDL_EVENT_GAMEPAD_REMOVED:
+            if (g_pad && SDL_GetGamepadID(g_pad) == e.gdevice.which) {
+                SDL_CloseGamepad(g_pad);
+                g_pad = NULL;
+            }
+            break;
+        case SDL_EVENT_JOYSTICK_ADDED:
+            if (!g_pad && !g_joy && !SDL_IsGamepad(e.jdevice.which)) g_joy = SDL_OpenJoystick(e.jdevice.which);
+            break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN: *key_out = pad_code(e.gbutton.button); break;
+        case SDL_EVENT_JOYSTICK_BUTTON_DOWN:
+            if (g_joy && SDL_GetJoystickID(g_joy) == e.jbutton.which) *key_out = e.jbutton.button == 0 ? ' ' : e.jbutton.button == 1 ? 0x0d : 0;
+            break;
+        default: break;
+        }
+        if (*key_out) break;
+    }
+    return true;
+}
+
+bool plat_pad_axes(int *x, int *y)
+{
+    if (g_pad) {
+        *x = SDL_GetGamepadAxis(g_pad, SDL_GAMEPAD_AXIS_LEFTX);
+        *y = SDL_GetGamepadAxis(g_pad, SDL_GAMEPAD_AXIS_LEFTY);
+        return true;
+    }
+    if (g_joy && SDL_GetNumJoystickAxes(g_joy) >= 2) {
+        *x = SDL_GetJoystickAxis(g_joy, 0);
+        *y = SDL_GetJoystickAxis(g_joy, 1);
+        return true;
+    }
+    return false;
 }
 
 uint64_t plat_ticks_ms(void) { return SDL_GetTicks(); }

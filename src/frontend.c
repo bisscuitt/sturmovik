@@ -7,6 +7,7 @@
 
 #include "career.h"
 #include "ealib.h"
+#include "game.h"
 #include "gfx.h"
 #include "input.h"
 #include "mission.h"
@@ -17,6 +18,7 @@ char g_mission_file[16];
 int g_mission_variant;
 
 static picture g_medal; /* DS:2270 "medal" */
+static framebuffer *g_fe_fb;
 
 /* ui_screen_reset 2f5e:1cf7 */
 static void ui_screen_reset(void)
@@ -28,6 +30,7 @@ static void ui_screen_reset(void)
 
 bool frontend_init(framebuffer *fb)
 {
+    g_fe_fb = fb;
     gfx_bind(fb);
     input_present(); /* nothing yet; keeps the window alive */
     if (!gfx_fonts_load() || !strings_bin_load()) return false;
@@ -920,10 +923,22 @@ int frontend_run(void)
                 st = MISSIONS;
                 break;
             }
-            /* the next stage (mission_init + flight) is not ported yet */
-            fprintf(stderr, "frontend: mission '%s' (%s, variant %d) ready to fly\n", g_mission_title,
-                    g_mission_file, g_mis.variant);
-            return 0;
+            fprintf(stderr, "frontend: mission '%s' (%s, variant %d): flying\n", g_mission_title, g_mission_file,
+                    g_mis.variant);
+            /* game_main 1068:02c1..03f4: the flight, then mission_debrief 1068:7529 */
+            if (!game_run(g_fe_fb)) return 0; /* window closed */
+            gfx_bind(g_fe_fb);
+            ui_screen_reset();
+            debrief_screen();
+            g_mission_loaded = false;
+            /* 1068:0408: back to mission select with an active pilot, else the roster */
+            if (g_career.p.active) {
+                st = MISSIONS;
+            } else {
+                force_roster = true;
+                st = ROSTER;
+            }
+            break;
         }
     }
 }
