@@ -125,8 +125,8 @@
 1068:9d23	start_smoke_emitter	at wreck position
 1068:9db9	smoke_emitter_stop	
 1068:9dc4	smoke_emitters_update	emit puff every 3 s until expiry
-1068:9e16	maybe_shadow_pool_init	5 objects model 0xa4a2 at DS:b6ae
-1068:9e9e	maybe_activate_near_camera	scan world objects near camera xz, wake their AI (454a)
+1068:9e16	ac_shadow_pool_init	5 hidden shadow objects (su25sh 0xa4a2, flags 4) in the slots DS:b69e..b6ae {shadow, owner}
+1068:9e9e	ac_shadow_update	(camx, camz) HIGH detail: once a second give flyers (class +0x12 <= 1, brain) within 0x138800 XZ a shadow (model via DS:1d8e), wake them (454a); shadows follow x/z/yaw. Port: game.c ac_shadow_update
 1068:a0f8	player_detected_test	object inside the mission rectangle DS:e61f..e635 (hi words)
 1068:a13f	player_detection_update	every 2 s: DS:e60a = player in the zone; illumination/lock on the player -> DS:e64b/e654 + last known pos DS:e659; attackers recalled when lost
 1068:a360	enemy_intercept_dispatch	every DS:1dde[tier] s while DS:e64b: send the nearest enemy patrol flyer (state 6) at the player, or reuse a dead aircraft at an airfield (917b); cap DS:1de4[year*5+tier]
@@ -628,9 +628,9 @@
 2f5e:2708	identity	
 2f5e:2712	edit_draw_cursor	
 2f5e:276c	edit_text_line	line editor (<30 chars); returns !Esc
-2f5e:2932	maybe_lerp_keyframe	interpolate 32-bit value by tick (DS:e67f)
-2f5e:298e	maybe_title_draw_object	
-2f5e:2c44	maybe_title_sequence	title/intro animation with music, skippable
+2f5e:2932	title_lerp	(field*, target, end): field += (target - field) / ((end - clock) / dt)
+2f5e:298e	title_draw_explosion	(x, y, z, t0) 3 discs + 8 debris triangles (rand_bits 2) in view space
+2f5e:2c44	title_sequence	hammer/sickle, Su-25 + Hellfire strike, credits DS:2b86, music; 84 s loop; any key ends, Esc/Ctrl-C exit prompt. Port: src/title.c
 2f5e:33a2	apply_loadout	copy hardpoint weapons into aircraft stores DS:e1e9..
 2f5e:3430	hardpoint_weapon_entry	DS:3138[hp] + weapon*5
 2f5e:344a	draw_hardpoint	"%d mounted"/"%d in stock"
@@ -866,8 +866,8 @@ DS:2c74	g_snd_drv_ptr	far
 DS:2c78	g_song_ptr	far
 DS:2c7c	g_snd_drv_names	char*[4] (dev 1..4)
 DS:2cb8	g_song_names	char*[4]
-DS:30c4	g_shake_x	
-DS:30c5	g_shake_y	
+DS:30c4	g_shake_x	0/1, toggled every 8 ticks by shake_tick while clock < DS:30c6 (cockpit view)
+DS:30c5	g_shake_y	0/0xff, toggled while clock < DS:30ca; on VGA adds (& 0x50) = one row to the CRTC start
 DS:30cf	g_timer_installed	
 DS:30d0	g_frame_ticks	
 DS:30d2	g_loadout_custom	record+0x2c
@@ -1145,8 +1145,8 @@ DS:1efc	k_weapon_names	{u16 def, u16 name}[] (0-terminated); def 0 -> DS:1ef0 "*
 1068:19f0	gauge_update	every period >> DS:e609 ticks: needle moved (or drum callback) -> redraw on page 0
 1068:1c54	altimeter_drum	"%03u" of DS:b2c2 (hundreds of metres) in 4x6 text, fg 7 bg 8, below the altimeter
 1068:1cd3	gauge_swap_rects	page-flip modes only
-1068:1cf6	gauge_break	damage: gauge +0x45 = 1 (broken glass picture), sfx_0e
-1068:1d16	gauges_break_all	
+1068:1cf6	gauge_break	gauge +0x45 = 1 (broken glass picture), +0x40 = clock, sfx_0e. Only called by 1d16, which nothing calls: dead code
+1068:1d16	gauges_break_all	gauge_break(DS:e06d, e0cb, e187); no near/far reference anywhere: dead code
 1068:1d2f	gauges_init	VSI DS:e187 (48,165), altimeter DS:e0cb (112,160), airspeed DS:e06d (160,154)
 1068:1e6e	gauge_invalidate	tip x = 10000 (forces a redraw), timer = now
 1068:1e90	gauges_reset	DS:b2c2 = 0xffff + gauge_invalidate x3
@@ -1173,7 +1173,7 @@ DS:1efc	k_weapon_names	{u16 def, u16 name}[] (0-terminated); def 0 -> DS:1ef0 "*
 1068:c37b	display_free	
 1068:c39d	display_reset_timer	
 1068:c3b4	display_mask_bezel	bitmap_blit_masked of the saved bezel through the .msk
-1068:c688	display_break	damage: display +1 |= 2, sfx_0e
+1068:c688	display_break	display +1 |= 2, +0xe = clock, sfx_0e; no caller: dead code
 1068:c81a	cockpit_caches_reset_lamps	
 1068:ce7a	threat_lamps_reset	DS:e7d6..e7da = 0xff (e7da: clear all on the next frame)
 1068:ce94	threat_sector	direction (dx, dy) -> RWR lamp 0..9
@@ -1303,3 +1303,14 @@ DS:e659	g_ai_last_pos	last known player position (12 bytes)
 DS:e66a	g_ai_alertness	search success bias; +1 per tracked detection, +20 per failed roll / enemy loss
 DS:0e38	g_ai_state_flags	byte[0x17] per state: 1 weapons active, 4 can lead riders
 DS:0e4f	g_ai_sorted_insert	0 while loading (prepend), 1 sorted
+DS:2b86	g_title_credits	near string pointers of the title credits, 0-terminated
+DS:2bea	g_title_key_secs	word table: keyframe times in seconds (low byte << 8 = ticks): 0,15,39,41,43,47,70,84
+DS:2bfe	g_title_world	the title's world struct (ground/sky 4, one empty cell, global list = the 5 stack objects)
+DS:e759	g_title_end_times	long[7] end times of the title movements (bits 1,2,4,8,0x10,0x20,0x40)
+DS:2c0e	g_title_debris_angles	8 angles of the title explosion debris
+DS:30c6	g_shake_x_until	long game clock
+DS:30ca	g_shake_y_until	long game clock
+DS:b69e	g_ac_shadow_pool	5 x {shadow object, owner object} (near pointers)
+DS:b6b2	g_ac_shadow_detail	detail level of the last release (0xff at start)
+DS:1d8c	g_ac_shadow_sec	clock_sec of the last scan
+DS:1d8e	g_ac_shadow_models	{model, shadow model} pairs, last {0, su25sh 0xa4a2}

@@ -91,6 +91,135 @@ static void game_clock_tick(game_t *g) /* 1068:ae28 */
     ai_ext_clock_tick(g->clock_sec); /* expired radar illuminations DS:e64c (b6b6) */
 }
 
+/* ------------------------------------------------------------------ aircraft shadows */
+
+static void ac_shadow_release(game_t *g, int i) /* 1068:9e69 */
+{
+    if (!g->ac_shadow_owner[i]) return;
+    uint8_t *b = ai_brain(g->ac_shadow_owner[i]);
+    if (b) b[5] &= ~8;
+    g->ac_shadow[i]->flags &= ~OBJ_ACTIVE;
+    g->ac_shadow_owner[i] = 0;
+}
+
+static uint16_t robj_id(game_t *g, const robj *o)
+{
+    for (int id = 1; id < g->nobjmap; id++)
+        if (g->objmap[id] == o) return (uint16_t)id;
+    return 0;
+}
+
+static int32_t dist_xz(const robj *a, int32_t x, int32_t z) /* dist_xz 1068:97ac */
+{
+    int32_t dx = a->x - x, dz = a->z - z;
+    return (dx < 0 ? -dx : dx) + (dz < 0 ? -dz : dz);
+}
+
+/* maybe_activate_near_camera 1068:9e9e(camera x, z): at HIGH detail, once a second, airborne-class
+ * objects (aircraft and helicopters with a brain, class +0x12 <= 1) within 0x138800 raw (5000
+ * units, XZ Manhattan) of the camera get one of the 5 shadows (DS:1d8e maps the model to its
+ * shadow model, default su25sh) and are woken; not under overcast/storm (DS:e669 1, 4). Every
+ * frame the shadows follow their owners' x, z and heading (y stays 0). */
+static void ac_shadow_update(game_t *g)
+{
+    int32_t cx = g->cam.x, cz = g->cam.z;
+    if (g_career.detail < 2) {
+        if (g_career.detail != g->ac_shadow_detail) {
+            g->ac_shadow_detail = g_career.detail;
+            for (int i = 4; i >= 0; i--) ac_shadow_release(g, i);
+        }
+        return;
+    }
+    if (g->clock_sec != g->ac_shadow_sec) {
+        g->ac_shadow_sec = g->clock_sec;
+        for (int i = 4; i >= 0; i--) {
+            uint16_t id = g->ac_shadow_owner[i];
+            if (!id) continue;
+            const robj *o = g->objmap[id];
+            if (!o || !(o->flags & OBJ_ACTIVE) || o->desc == 0x52c6 || dist_xz(o, cx, cz) > 0x138800) ac_shadow_release(g, i);
+        }
+        if (g_career.weather != 4 && g_career.weather != 1)
+            for (robj *o = g->world.global; o; o = o->next) {
+                if ((o->flags & 0x801) != 0x801 || o == g->player || o->desc == 0x52c6) continue;
+                uint16_t id = robj_id(g, o);
+                uint8_t *b = id ? ai_brain(id) : NULL;
+                if (!b || id > g_mis.nobj) continue;
+                uint16_t cls = g_mis.obj[id - 1].cls;
+                if (!cls || !(exe_u8(exe_dsa((uint16_t)(cls + 0x16))) & 4) || exe_u8(exe_dsa((uint16_t)(cls + 0x12))) > 1) continue;
+                if (dist_xz(o, cx, cz) > 0x138800 || (b[5] & 8)) continue;
+                int i = 4;
+                while (i >= 0 && g->ac_shadow_owner[i]) i--;
+                if (i < 0) continue;
+                g->ac_shadow_owner[i] = id;
+                b[5] |= 8;
+                ai_wake_object(id);
+                robj *sh = g->ac_shadow[i];
+                sh->flags |= OBJ_ACTIVE;
+                uint16_t a = 0x1d8e;
+                while (exe_u16(exe_dsa(a)) && exe_u16(exe_dsa(a)) != o->desc) a += 4;
+                sh->desc = exe_u16(exe_dsa((uint16_t)(a + 2)));
+            }
+    }
+    static int trace = -1;
+    if (trace < 0) trace = getenv("SU_SHADOW_TRACE") != NULL;
+    for (int i = 4; i >= 0; i--) {
+        uint16_t id = g->ac_shadow_owner[i];
+        if (!id) continue;
+        const robj *o = g->objmap[id];
+        robj *sh = g->ac_shadow[i];
+        if (trace && !(g->frame % 100))
+            fprintf(stderr, "shadow: f %u slot %d obj %u desc %x -> %x at %d,%d (y %d)\n", g->frame, i, id, o->desc, sh->desc,
+                    o->x >> 8, o->z >> 8, o->y >> 8);
+        sh->x = o->x, sh->z = o->z, sh->yaw = o->yaw;
+    }
+}
+
+/* ------------------------------------------------------------------ screen shake (382d) */
+
+void game_shake_start(game_t *g, int axis, int ticks) /* 382d:01e3 / 020f */
+{
+    g->shake_ph[axis] = 0;
+    uint32_t end = g->clock + (uint16_t)ticks;
+    if (end > g->shake_until[axis]) g->shake_until[axis] = end;
+}
+
+static void shake_reset(game_t *g) /* shake_shutdown 382d:01dd -> shake_reset 01c3 */
+{
+    g->shake_until[0] = g->shake_until[1] = 0;
+    g->shake_ph[0] = g->shake_ph[1] = 0;
+}
+
+/* shake_tick 382d:023b runs from the timer ISR every 8 ticks: in the cockpit view each axis
+ * toggles while the clock is before its end, else it is 0. Here the steps since the last frame
+ * are applied at once. */
+static void shake_update(game_t *g)
+{
+    uint32_t steps = (g->clock >> 3) - (g->shake_tick >> 3);
+    g->shake_tick = g->clock;
+    if (!steps) return;
+    if (!g->cockpit_hud) {
+        g->shake_ph[0] = g->shake_ph[1] = 0;
+        return;
+    }
+    for (int a = 0; a < 2; a++) {
+        if (g->clock >= g->shake_until[a]) g->shake_ph[a] = 0;
+        else if (steps & 1) g->shake_ph[a] ^= a ? 0xff : 1;
+    }
+}
+
+/* shake_apply 382d:0158 on VGA (mode 4, DS:de43 set): CRTC start address = DS:30c4 +
+ * (DS:30c5 & 0x50): one unit = 4 pixels in mode 13h, 0x50 = one 320-pixel row. The picture
+ * moves 4 px left / 1 row up; what scrolls in is video memory past the page (black here). */
+static const framebuffer *shake_frame(game_t *g, framebuffer *tmp)
+{
+    int off = (g->shake_ph[0] & 1) * 4 + (g->shake_ph[1] & 0x50) * 4;
+    if (!off) return g->fb;
+    memcpy(tmp->palette, g->fb->palette, sizeof tmp->palette);
+    memcpy(tmp->pixels, g->fb->pixels + off, sizeof tmp->pixels - (size_t)off);
+    memset(tmp->pixels + sizeof tmp->pixels - off, 0, (size_t)off);
+    return tmp;
+}
+
 /* wait for the next frame: interactive = at least min_ticks since the last clock tick */
 static void frame_pace(game_t *g)
 {
@@ -371,6 +500,14 @@ static void world_build(game_t *g)
     g->seat->flags &= ~OBJ_ACTIVE;
     g->canopy->flags &= ~OBJ_ACTIVE;
     weapons_world_add(g); /* projectile/explosion/decoy/smoke/crater pools (game_main 1068:0006) */
+    /* maybe_shadow_pool_init 1068:9e16 (1068:0206): 5 hidden shadows (su25sh 0xa4a2, flags 4) */
+    for (int i = 0; i < 5; i++) {
+        g->ac_shadow[i] = rworld_add(w, 0xa4a2, 0, 0, 0, 0, true);
+        g->ac_shadow[i]->flags = OBJ_SKYHIDE | 0x8000; /* 0x8000: global list (rworld_add) */
+        g->ac_shadow_owner[i] = 0;
+    }
+    g->ac_shadow_detail = 0xff;
+    g->ac_shadow_sec = 0xffff;
     /* apply_time_of_day: STARS at evening/night with HIGH detail */
     g->stars = NULL;
     if ((g->tod == 1 || g->tod == 2) && g_career.detail > 1)
@@ -393,6 +530,7 @@ static void world_rebuild(game_t *g)
 {
     /* every object before the stars is added in the same order, so carry them over by index
      * (moving objects, wrecks, projectiles, explosions...) */
+    for (int i = 4; i >= 0; i--) ac_shadow_release(g, i); /* re-acquired at the next scan */
     int n = g->stars ? (int)(g->stars - g->world.pool) : g->world.npool;
     robj *save = malloc(sizeof *save * (size_t)(n ? n : 1));
     memcpy(save, g->world.pool, sizeof *save * (size_t)n);
@@ -923,6 +1061,7 @@ static bool handle_key(game_t *g, int k)
     bool kbd = g->control == CTRL_KEYBOARD;
     switch (k) {
     case 0x03: /* Ctrl-C: confirm_exit_to_dos 2ea2:0acf */
+        shake_reset(g); /* 1068:05e7 */
         sound_mute();
         bool quit = menu_confirm_exit(g);
         sound_unmute();
@@ -944,6 +1083,7 @@ static bool handle_key(game_t *g, int k)
         return true;
     case 0x10: /* Ctrl-P: pause until a key */
         g->paused = true;
+        shake_reset(g); /* 1068:0620 */
         sound_mute();
         wait_key(g);
         sound_unmute();
@@ -958,6 +1098,7 @@ static bool handle_key(game_t *g, int k)
         return true;
     case 0x1b: { /* Esc: in-flight menu bar 2d62:068c */
         int detail = g_career.detail;
+        shake_reset(g); /* 1068:04c4 */
         sound_mute();
         bool keep = menu_run(g);
         sound_unmute();
@@ -1033,6 +1174,7 @@ static bool handle_key(game_t *g, int k)
             key_queue_push(0x08);
             return true;
         }
+        shake_reset(g); /* 1068:07ba */
         sound_mute();
         if (!headless()) show_mission_map(false);
         sound_unmute();
@@ -1114,7 +1256,8 @@ static void sound_frame(game_t *g)
 
 static void write_shot(game_t *g, const char *path)
 {
-    plat_screenshot(g->fb, path);
+    static framebuffer tmp;
+    plat_screenshot(shake_frame(g, &tmp), path);
     fprintf(stderr, "game: frame %u clock %u.%02u: %s (status %d, %d kts, alt %d, hdg %d)\n", g->frame,
             g->clock_sec, (unsigned)(g->clock & 0xff) * 100 / 256, path, fm_status(&g->fm), fm_speed_kts(&g->fm),
             (int)(fm_y(&g->fm) >> 8), fm_heading(&g->fm));
@@ -1137,6 +1280,7 @@ static void draw_frame(game_t *g)
     g->cam.vy = g->viewport[1];
     g->cam.vw = g->viewport[2];
     g->cam.vh = g->viewport[3];
+    ac_shadow_update(g); /* maybe_activate_near_camera 1068:9e9e (1068:11e4) */
     /* the subject is hidden in its own cockpit (1068:1214) */
     robj *hidden = g->view_mode == VIEW_COCKPIT ? g->subject : weapons_view_hidden(g);
     uint16_t saved = hidden ? hidden->flags : 0;
@@ -1277,11 +1421,14 @@ bool game_run(framebuffer *fb)
     }
     g->stick_x = g->stick_y = 0;
     game_clock_reset(g); /* 1068:037e */
+    shake_reset(g);      /* shake_clear 382d:0146 (1068:0006) */
+    g->shake_tick = 0;
     g->mission_end = 0xffff;
     bool ok = true;
     for (;;) {
         frame_pace(g);
         game_clock_tick(g);
+        shake_update(g); /* the timer ISR's shake_tick 382d:023b */
         if (g->clock_sec > g->mission_end || g->clock_sec >= 0x7ff0) break;
         if (g_script_end || (headless() && (int)g->frame >= (g_game_opts.script ? g_game_opts.max_frames : 1))) break;
         poll_input(g);
@@ -1347,7 +1494,10 @@ bool game_run(framebuffer *fb)
             snprintf(p, sizeof p, "%s/f%05u.ppm", g_game_opts.shot_dir, g->frame);
             write_shot(g, p);
         }
-        if (!headless()) plat_present(fb);
+        if (!headless()) {
+            static framebuffer tmp;
+            plat_present(shake_frame(g, &tmp));
+        }
         g->input_suppress = 0;
         weapons_frame_projectiles(g); /* projectiles 24a4, explosions 39fd, smoke 9aeb */
         eject_update(g);
@@ -1359,6 +1509,7 @@ bool game_run(framebuffer *fb)
             g->frame, g->clock_sec, fm_status(&g->fm), g->player_dead, g->ejected, (int)(fm_x(&g->fm) >> 8),
             (int)(fm_y(&g->fm) >> 8), (int)(fm_z(&g->fm) >> 8), (int)g_career.mission_score, g_career.kills[0],
             g_career.kills[1], g_career.fate);
+    shake_reset(g);   /* shake_shutdown 382d:01dd (1068:03ad) */
     sound_shutdown(); /* sound_stop 2ea2:00aa, sound_shutdown 3402:00ed (1068:03b2) */
     cockpit_free();
     hud_free();

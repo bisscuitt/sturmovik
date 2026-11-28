@@ -15,6 +15,7 @@ add_executable(sturmovik
     src/pic.c
     src/font.c
     src/screens.c
+    src/title.c
     src/gfx.c
     src/text.c
     src/input.c

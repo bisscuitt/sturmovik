@@ -35,6 +35,7 @@ done
 # name | flags (slow, emu) | command
 SUITES=(
 "frontend      |      |tools/frontend_regress.sh"
+"title         |      |tests/title/run.sh"
 "game          |      |tests/game/run.sh"
 "inflight      |      |NO_SUBSUITES=1 tests/game/inflight_regress.sh"
 "hud           |      |tests/hud/regress.sh"
