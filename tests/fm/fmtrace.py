@@ -15,7 +15,7 @@ from fmemu import FMEmu, FMSEG, FMEOFF, OBJSEG, BRAIN, R, UC_HOOK_CODE, DSEG
 HERE = os.path.dirname(os.path.abspath(__file__))
 FMD = open(os.environ['FMD'], 'rb').read()
 FME = open(os.environ['FME'], 'rb').read()
-GEAR = 0x180      # Su-25 model descriptor +0x28 used by the tests (any value works for diffing)
+GEAR = int(os.environ.get('FM_GEAR', '0x180'), 0)   # model descriptor +0x28 (Su-25: 0x1000); any value works for diffing
 HITOBJ = 0x0200   # fake collision object in OBJSEG
 HITDESC = 0xf840  # its model descriptor (DS)
 
