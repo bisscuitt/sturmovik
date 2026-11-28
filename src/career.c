@@ -9,6 +9,7 @@
 #include "rng.h"
 
 career g_career;
+void (*g_career_saved)(const uint8_t *bin, const char *path);
 const uint8_t g_rank_tier[7] = {0, 0, 1, 1, 2, 3, 4};
 
 /* DS:3302[rank] -> 11 hardpoint weapon indices (DS:32ae..) */
@@ -206,5 +207,7 @@ bool config_save(void)
         return false;
     }
     bool ok = fwrite(b, 1, CFG_SIZE, f) == CFG_SIZE;
-    return fclose(f) == 0 && ok;
+    ok = fclose(f) == 0 && ok;
+    if (ok && g_career_saved) g_career_saved(b, g_cfg_path);
+    return ok;
 }

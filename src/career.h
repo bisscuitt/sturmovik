@@ -64,6 +64,9 @@ const char *career_cfg_path(void);
 void career_defaults(void);           /* config_init without a cfg file */
 bool config_load(bool apply_options); /* 3857:01bf */
 bool config_save(void);               /* 3857:056e */
+/* port addition: called after every successful config_save with the file's bytes and path
+ * (main.c: the settings' [save] text_copy writes su25.cfg.txt) */
+extern void (*g_career_saved)(const uint8_t *bin, const char *path);
 
 void pilot_clear_current(void);       /* 3857:000a */
 void pilot_store_current(void);       /* 3857:004d */

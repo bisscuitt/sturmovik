@@ -21,6 +21,7 @@ add_executable(sturmovik
     src/input.c
     src/settings.c
     src/controls.c
+    src/savetext.c
     src/rng.c
     src/career.c
     src/frontend.c
