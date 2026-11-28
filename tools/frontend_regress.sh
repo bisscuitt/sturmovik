@@ -15,17 +15,31 @@ trap 'rm -rf "$OUT"' EXIT
 stage=0; [ "${1:-}" = "--stage" ] && stage=1
 fail=0
 
+cmp_ref() {
+    local name="$1" ref="$2"
+    convert "$OUT/$name.ppm" "$OUT/$name.png"
+    local n; n=$(compare -fuzz 4% -metric AE "$ref" "$OUT/$name.png" null: 2>&1 || true)
+    echo "$name $n"
+    [ "$n" = "0" ] || fail=1
+    [ $stage = 1 ] && "$ROOT/tools/shotdiff.sh" "$ref" "$OUT/$name.ppm" "regress $name" >/dev/null
+}
+
+rund() { # name ref cfg picks end debrief-picks keys   (--screen debrief, RECON)
+    local name="$1" ref="$2" cfg="$3" picks="$4" end="$5" dpicks="$6" keys="$7"
+    [ -f "$ref" ] || { echo "$name skipped (no $ref)"; return; }
+    cp "$cfg" "$OUT/t.cfg"
+    "$BIN" --data "$ROOT/su25" --screen debrief --mission 0 --headless --cfg "$OUT/t.cfg" --picks "$picks" \
+        --end "$end" --debrief-picks "$dpicks" --keys "$keys" --shot "$OUT/$name.ppm" >/dev/null 2>&1
+    cmp_ref "$name" "$ref"
+}
+
 run() { # name ref cfg picks keys
     local name="$1" ref="$2" cfg="$3" picks="$4" keys="$5"
     [ -f "$ref" ] || { echo "$name skipped (no $ref)"; return; }
     rm -f "$OUT/t.cfg"; [ -n "$cfg" ] && cp "$cfg" "$OUT/t.cfg"
     "$BIN" --data "$ROOT/su25" --screen frontend --headless --cfg "$OUT/t.cfg" --picks "$picks" \
         --keys "$keys" --shot "$OUT/$name.ppm" >/dev/null 2>&1
-    convert "$OUT/$name.ppm" "$OUT/$name.png"
-    local n; n=$(compare -fuzz 4% -metric AE "$ref" "$OUT/$name.png" null: 2>&1 || true)
-    echo "$name $n"
-    [ "$n" = "0" ] || fail=1
-    [ $stage = 1 ] && "$ROOT/tools/shotdiff.sh" "$ref" "$OUT/$name.ppm" "regress $name" >/dev/null
+    cmp_ref "$name" "$ref"
 }
 
 S="$ROOT/build/shots"; R="$ROOT/tests/frontend/ranked.cfg"
@@ -60,4 +74,31 @@ run h2_map92        "$F/h2.png"  "$R" "0,0,0,0,0,0,1,2,$Z,1,0" "$B,Enter,Enter"
 run h3_loadout      "$F/h3.png"  "$R" "0,0,0,0,0,0,1,2,$Z,1,0" "$B,Enter,Enter,Enter"
 run h4_loadout_up   "$F/h4.png"  "$R" "0,0,0,0,0,0,1,2,$Z,1,0" "$B,Enter,Enter,Enter,Left,Left,Up"
 run h5_loadout_dn   "$F/h5.png"  "$R" "0,0,0,0,0,0,1,2,$Z,1,0" "$B,Enter,Enter,Enter,Left,Left,Up,Right,Right,Right,Down,Down"
+
+# End of mission (build/shots/end, see its README.txt): RECON 1991, Jr. Lieutenant (jrlt91.cfg) or
+# with promotion points 0x7000 (promo91.cfg). Without Pravda, mission_init makes 13 calls before
+# the airbase picks (rand16, weather, player brain, 10 for the world's trucks); then airbases 0/0,
+# variant, location. --debrief-picks feed the report's own random texts (landing story
+# random(5), damage report rand_bits(2) / random(3)).
+D="$S/end"; J="$D/jrlt91.cfg"; Q="$D/promo91.cfg"; Z13="$Z,0"
+A="$Z13,0,0,2,9"     # ammo dump near Boxberg, Ctrl-Q on the runway
+rund a06_solitude   "$D/a06_guard_pic.png"        "$J" "$A" ctrlq "0,1" ""
+rund a07_outcome_p1 "$D/a07_outcome_p1.png"       "$J" "$A" ctrlq "0,1" "Enter"
+rund a08_outcome_p2 "$D/a08_outcome_p2.png"       "$J" "$A" ctrlq "0,1" "Enter,PgDn"
+rund a08_outcome_p3 "$D/a08_outcome_p3.png"       "$J" "$A" ctrlq "0,1" "Enter,PgDn,PgDn"
+rund a09_missions   "$D/a09_return_missions.png"  "$J" "$A" ctrlq "0,1" "Enter,PgDn,PgDn,Enter"
+B="$Z13,0,0,2,15"    # ammo dump near Lieskau, shift-C on the runway
+rund b08_eject_p1   "$D/b08_outcome_p1.png"       "$J" "$B" eject "" "Enter"
+rund b09_eject_p3   "$D/b09_outcome_p3.png"       "$J" "$B" eject "" "Enter,PgDn,PgDn"
+rund c04_funeral    "$D/c04_funeral.png"          "$J" "$B" crash "" ""
+rund c05_roster     "$D/c05_roster_after_death.png" "$J" "$B" crash "" "Enter"
+H="$Z13,0,0,1,12"    # hangar near Lieberose, promotion offered
+rund d06_promotion  "$D/d06_promotion_offer.png"  "$Q" "$H" ctrlq "1" "Enter"
+rund d07_promo_p1   "$D/d07_outcome_p1.png"       "$Q" "$H" ctrlq "1" "Enter,y"
+rund d08_promo_p2   "$D/d08_outcome_p2.png"       "$Q" "$H" ctrlq "1" "Enter,y,PgDn"
+rund d08_promo_p3   "$D/d08_outcome_p3.png"       "$Q" "$H" ctrlq "1" "Enter,y,PgDn,PgDn"
+G="$Z13,0,0,1,18"    # hangar near WeiBwasser, ejected in the air
+rund g08_chute_p1   "$D/g08_outcome_p1.png"       "$J" "$G" chute "1" "Enter"
+rund g09_chute_p2   "$D/g09_outcome_p2.png"       "$J" "$G" chute "1" "Enter,PgDn"
+rund g09_chute_p3   "$D/g09_outcome_p3.png"       "$J" "$G" chute "1" "Enter,PgDn,PgDn"
 exit $fail

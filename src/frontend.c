@@ -615,6 +615,7 @@ static bool ensure_mission(void)
 }
 
 void frontend_set_place(const char *name) { g_place_override = name; }
+bool frontend_load_mission(void) { return ensure_mission(); }
 
 /* mission_briefing 1068:7494 (text part) */
 bool briefing_screen(void)
@@ -624,6 +625,43 @@ bool briefing_screen(void)
     memset(buf, 0, sizeof buf);
     memcpy(buf, g_mis.briefing, OVL_TEXT_SIZE);
     return show_report_screen(buf, true, 0x28, 0x23, 0xb0, 0x94, 0, 0);
+}
+
+/* ---------------- end of mission (1068:7529, 2f5e:108a..10e5) ---------------- */
+
+/* show_fullscreen_pic 2f5e:108a: brag / solitud / funeral / square, then a key */
+static int show_fullscreen_pic(const char *name)
+{
+    gfx_reset_clip();
+    gfx_load_screen_pic(name);
+    gfx_set_font(&g_font_prop); /* select_normal_font */
+    input_present();
+    input_flush();
+    return ui_wait_key();
+}
+
+bool debrief_screen(void)
+{
+    if (!ensure_mission()) return false;
+    ui_screen_reset();
+    static char buf[TEXT_BUF_SIZE + 16];
+    memset(buf, 0, sizeof buf);
+    mission_debrief_plan plan = mission_debrief_begin(buf);
+    if (!plan.report) { /* dead, no 0x8b: show_funeral_screen 2f5e:10d4 clears the pilot */
+        show_fullscreen_pic(plan.pic1);
+        pilot_clear_current();
+        return true;
+    }
+    if (plan.pic1) {
+        show_fullscreen_pic(plan.pic1);
+        if (!strcmp(plan.pic1, "funeral")) pilot_clear_current();
+    }
+    bool ok = show_report_screen(buf, false, 8, 0x14, 0x90, 0x88, 0, 0);
+    if (plan.dead) {
+        pilot_clear_current();
+        g_career.p.total_score = 0;
+    }
+    return ok;
 }
 
 /* ---------------- campaign map (2f5e:18b9..1ba8) ---------------- */

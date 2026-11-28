@@ -11,7 +11,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "career.h"
 #include "ealib.h"
+#include "frontend.h"
 #include "exe.h"
 #include "mission.h"
 #include "overlay.h"
@@ -147,4 +149,51 @@ int missiontool_main(int argc, char **argv)
     exe_free();
     ea_close();
     return r;
+}
+
+/* --screen debrief: the end of a mission without the flight. The flight's results are scripted:
+ * hooks "k<slot>" (entry 1 with that index), "e<code>" (entry 2), optional "*n" repeat; the end
+ * preset decides where the player is and how (evaluate_mission_end 2f5e:0b48 then decides the
+ * landing result). After the report the game returns to mission select, or to the roster when
+ * the pilot died. */
+bool missiontool_debrief(const char *end, const char *hooks, int fate, const char *dpicks)
+{
+    if (!frontend_load_mission()) return false;
+    for (const char *h = hooks; h && *h;) {
+        char kind = *h++;
+        char *e;
+        long v = strtol(h, &e, 0), rep = 1;
+        h = e;
+        if (*h == '*') rep = strtol(h + 1, &e, 0), h = e;
+        for (long i = 0; i < rep; i++) {
+            if (kind == 'k' && g_mis.code) overlay_kill(g_mis.code, (int)v);
+            else if (kind == 'e') mission_notify_event((int)v);
+        }
+        if (*h == ',') h++;
+        else if (*h) { fprintf(stderr, "bad --hooks near '%s'\n", h); return false; }
+    }
+    career *c = &g_career;
+    mission_end_input in = {g_mis.obj[0].x, g_mis.obj[0].z, 1, false, 0x7fff, 0x7fff};
+    c->fate = 0;
+    c->ditched = 0;
+    if (!strcmp(end, "eject")) { /* shift-C on the ground: the aircraft stays where it was */
+        c->ditched = 1;
+    } else if (!strcmp(end, "chute")) { /* ejected in flight, came down away from any base */
+        c->ditched = 1;
+        in.fm_status = 0;
+        in.x += 0x1000000;
+    } else if (!strcmp(end, "home")) {
+        in.x = g_mis.landing[0], in.z = g_mis.landing[2];
+    } else if (!strcmp(end, "crash")) {
+        c->fate = 4;
+        in.fm_status = 0;
+    } else if (strcmp(end, "ctrlq")) {
+        fprintf(stderr, "bad --end %s\n", end);
+        return false;
+    }
+    if (fate >= 0) c->fate = (uint8_t)fate;
+    mission_evaluate_end(&in);
+    if (dpicks) rng_script(dpicks);
+    debrief_screen();
+    return g_career.p.active ? mission_select_screen() : roster_screen();
 }
