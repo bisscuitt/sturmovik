@@ -62,6 +62,18 @@ void render_set_detail(int detail);
 uint16_t render_cull_dist(uint16_t desc);
 uint16_t render_lod_dist(uint16_t desc);
 
+/* Gameplay hooks (weapons.c), all optional:
+ *   predraw  before an object is drawn (the model pre-draw hooks: flare 1068:95de, smoke 9c17)
+ *   face_cb  type-4 faces: far callback offset `fn` at screen x, y (EXPLOSIO 1068:3c27)
+ *   post     after all objects, with the draw list (target_designate_cb 1068:2d2f when DS:0114) */
+struct drec;
+typedef struct {
+    void (*predraw)(const robj *o);
+    void (*face_cb)(const robj *o, uint16_t fn, int sx, int sy);
+    void (*post)(const struct drec *list);
+} render_hooks;
+extern render_hooks g_render_hooks;
+
 /* render_view: horizon + all visible objects into fb (palette indices). */
 void render_view(framebuffer *fb, rworld *w, const rcamera *cam, rstats *st);
 
