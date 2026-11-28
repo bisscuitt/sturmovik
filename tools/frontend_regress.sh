@@ -5,8 +5,9 @@
 #
 # References: build/shots/p1..p8.png (empty cfg; see docs/plan.md) and build/shots/fe/*.png
 # (captured with tests/frontend/ranked.cfg: slot 0 Ivan, Captain, 1992, all medals; slot 1 Pyotr,
-# Colonel). --picks supplies the results of the game's RNG calls in call order (weather, face x/y,
-# day, month, 3 stories, then mission variant and random location picks).
+# Colonel), and build/shots/end/*.png (end of mission, --screen debrief; cfgs and key sequences in
+# its README.txt). --picks supplies the results of the game's RNG calls in call order (weather,
+# face x/y, day, month, 3 stories, then mission_init's calls and the placement picks).
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="$ROOT/build/cmake/sturmovik"
