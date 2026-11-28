@@ -851,21 +851,47 @@ bool weapons_loadout_screen(void)
 
 int frontend_run(void)
 {
+    /* 1068:016a..01ce. Flags DS:00d8..00dc (title, protection, force roster, force Pravda,
+     * mission select) are 1,1,0,0,1 at start. Title (2c44) and copy protection are not chained
+     * here (the latter is --screen protect). */
+    enum { ROSTER, PRAVDA, MISSIONS, BRIEFING } st = ROSTER;
+    bool force_roster = false, force_pravda = false;
     for (;;) {
-        if (!g_career.p.active && !roster_screen()) return 1;
-        if (!g_career.p.active) continue;
-        if (!pravda_screen()) {
-            /* Esc on Pravda goes back to the roster */
-            g_career.p.active = g_career.p.active; /* keep pilot; original re-enters roster */
-            if (!roster_screen()) return 1;
-            continue;
-        }
-        for (;;) {
-            if (!mission_select_screen()) break;
+        switch (st) {
+        case ROSTER:
+            if (!g_career.p.active || force_roster) {
+                if (!roster_screen()) return 1; /* Esc: back to the title */
+            }
+            force_roster = false;
+            st = PRAVDA;
+            break;
+        case PRAVDA:
+            if (!g_career.p.pravda_ok || force_pravda) {
+                if (!pravda_screen()) {
+                    force_roster = true;
+                    st = ROSTER;
+                    break;
+                }
+            }
+            force_pravda = false;
+            st = MISSIONS;
+            break;
+        case MISSIONS:
+            if (!mission_select_screen()) {
+                force_pravda = true;
+                st = PRAVDA;
+                break;
+            }
             g_mission_loaded = false;
             g_mission_variant = -1;
-            if (!briefing_screen()) continue;
-            if (!weapons_loadout_screen()) continue;
+            st = BRIEFING;
+            break;
+        case BRIEFING:
+            /* mission_briefing 1068:7494: report, then map + loadout; Esc -> mission select */
+            if (!briefing_screen() || !weapons_loadout_screen()) {
+                st = MISSIONS;
+                break;
+            }
             /* the next stage (mission_init + flight) is not ported yet */
             fprintf(stderr, "frontend: mission '%s' (%s, variant %d) ready to fly\n", g_mission_title,
                     g_mission_file, g_mission.variant);
