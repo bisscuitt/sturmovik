@@ -51,7 +51,7 @@ Game loop (`feature/game-loop`): `src/game.c` ports game_main's sim loop (1068:0
 - [x] clock (game_clock_tick 1068:ae28: real 256 Hz ticks, clamp 1..128, `T` doubles), the key switch 1068:046a (all in-flight keys), stick nudges/joystick/gamepad, views F1..F10 (camera table 1068:11b4), player_aircraft_update + crash/wreck/death (+4 s), ejection seat + parachute (1068:e091/e1b2), waypoint check 771a, Ctrl-P/Q/R/C, mission end (DS:cd88), end-of-mission evaluation
 - [x] in-flight menu bar (seg 2d62; menu region 0 px against DOSBox, `build/shots/game/`)
 - [x] collision + runway hooks (`src/collide.c`, seg 32e6 + 1068:7c52/7d7e/7cdb, emulator-verified: `tests/collide/run.sh`)
-- [x] HUD (`src/hud.c`, draw_hud 1068:b1ae) and cockpit (`src/cockpit.c`, 1068:c6aa..d884): see their sections in subsystems.md §6
+- [x] HUD (`src/hud.c`, draw_hud 1068:b1ae; 0 px in 46 captures, `tests/hud/regress.sh`) and cockpit (`src/cockpit.c`, 1068:c6aa..d884; panel 0 px, instruments fitted to 28 in-flight captures, `tests/cockpit/regress.sh`): subsystems.md §6. The game loop's first frame of the p-series session equals DOSBox p9 over the whole frame (`tests/game/inflight_regress.sh`)
 - [x] tests: `tests/game/run.sh` (outcomes: Ctrl-Q, crash → funeral, hop landing, eject, menu end), `tests/game/full_run.sh` / `crash_run.sh` (frames of a whole run)
 - [ ] weapons/projectiles/explosions, AI, damage effects, sound (hooks noted in game.c)
 1. platform: window, 8-bit framebuffer + palette, input, timer, OPL audio
