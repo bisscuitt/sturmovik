@@ -293,6 +293,7 @@ static bool load_script(const char *path)
         else if (!strcmp(cmd, "stick") && sscanf(line, "%*d %*s %d %d", &x, &y) == 2) e.sx = x, e.sy = y;
         else if (!strcmp(cmd, "shot")) e.key = -1, e.arg = strdup(arg);
         else if (!strcmp(cmd, "end")) e.key = -2;
+        else if (!strcmp(cmd, "lever")) e.key = -5, e.arg = strdup(arg); /* test aid: absolute throttle axis at PCT */
         else if (!strcmp(cmd, "launch")) { /* test aid: object ID launches weapon DEF (hex) at the player */
             e.key = -4;
             e.arg = strdup(strstr(line, "launch") + 6);
@@ -347,12 +348,33 @@ static int key_queue_pop(void)
 /* Gamepad extras (not in the original): triggers step the throttle like the '6' / '`' keys,
  * a flight stick's throttle lever steps it towards the lever position, and the right stick
  * pans the view like shift-arrows. Steps are rate-limited so they behave like held keys. */
+/* throttle = absolute (settings): when the axis moves to another 5 % mark, send as many '6' /
+ * '`' presses as take the throttle there, so fm_key sets it exactly as the keys would (the
+ * same clamps and steps; the keys still work while the axis rests) */
+static void throttle_absolute(game_t *g, int pct)
+{
+    static int last = -1;
+    static unsigned last_frame;
+    if (g->frame < last_frame) last = -1; /* a new mission: apply the axis at once */
+    last_frame = g->frame;
+    int tgt = (pct * 2 + 5) / 10; /* nearest 5 % mark, 0..20 */
+    if (last >= 0 && (tgt == last || abs(pct - last * 5) < 4)) return; /* hysteresis */
+    last = tgt;
+    int d = tgt * 0x500 - (int)fm_throttle(&g->fm); /* 24.8 percent; one key = 0x500 */
+    int n = (abs(d) + 0x280) / 0x500;
+    for (int i = 0; i < n && g_npending < 64; i++) g_pending[g_npending++] = d > 0 ? '6' : '`';
+}
+
 static void pad_extras(game_t *g)
 {
     static uint64_t next_thr, next_look;
     int lx, ly, up, down, abs_pct;
     if (!plat_pad_extra(&lx, &ly, &up, &down, &abs_pct)) return;
     uint64_t now = plat_ticks_ms();
+    if (abs_pct >= 0 && plat_pad_throttle_absolute()) {
+        throttle_absolute(g, abs_pct);
+        abs_pct = -1;
+    }
     if (now >= next_thr) {
         int cur = (int)(fm_throttle(&g->fm) >> 8);
         int k = 0;
@@ -362,7 +384,7 @@ static void pad_extras(game_t *g)
         else if (abs_pct >= 0 && abs_pct < cur - 4) k = '`';
         if (k && g_npending < 64) {
             g_pending[g_npending++] = k;
-            next_thr = now + 100;
+            next_thr = now + (uint64_t)plat_pad_throttle_step_ms();
         }
     }
     if (now >= next_look && (lx || ly)) {
@@ -399,6 +421,8 @@ static void poll_input(game_t *g)
                     geom_heading_pitch(to, pos, &h, &p);
                     weapons_launch((uint16_t)def, (uint16_t)id, 0, pos, h, p, 1);
                 }
+            } else if (e->key == -5) {
+                throttle_absolute(g, atoi(e->arg));
             } else if (e->key == -3) {
                 int dx = 0, dz = 0, h = 0;
                 sscanf(e->arg, "%d %d %d", &dx, &dz, &h);

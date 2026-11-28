@@ -48,6 +48,44 @@ Sound: the original `ADLDRIVE.DRV` / `IBMDRIVE.DRV` code from your archives runs
 Without `--wav` they play through the default audio device. The vendored Nuked OPL3 is LGPL-2.1-or-later (see `third_party/nuked-opl3/LICENSE`); everything else is project code.
 
 Pilots are saved to `$XDG_CONFIG_HOME/sturmovik/su25.cfg` (`--cfg FILE` to override); the files in `su25/` are never written.
+The file is the original's binary format (the original game loads it too); for a readable copy:
+```sh
+./build/cmake/sturmovik --export-save roster.txt      # su25.cfg (or --cfg FILE) as text, - = stdout
+./build/cmake/sturmovik --import-save roster.txt      # and back, byte for byte
+```
+The fields are described in the text itself and in `docs/formats/cfg.md`; `[save] text_copy = true` in the settings also writes `su25.cfg.txt` next to the roster whenever the game saves.
+
+## Settings
+Options the original does not have live in `$XDG_CONFIG_HOME/sturmovik/settings.ini` (`--settings FILE` to use another). The first windowed run writes it with every option at its default, commented; delete a line (or the file) to get the default back. Headless and scripted runs read no settings file unless `--settings` is given, so tests do not depend on yours.
+
+| Section | What |
+|---|---|
+| `[keyboard]` | in-flight key for every action (below) |
+| `[gamepad]` | in-flight buttons, stick/look axes, inversion, dead zones, response curve, throttle mode |
+| `[joystick]` | the same for a plain joystick / flight stick (buttons `joy0`, `joy1`, ...; axes by number) |
+| `[save]` | `text_copy`: also write `su25.cfg.txt` |
+| `[video]` | display options (renderer) |
+
+```ini
+[keyboard]
+fire = Space, Ctrl+x          ; several keys: comma-separated; empty = unbound
+gear = g, Shift+g
+throttle_up = 6, Shift+Up
+look_up = Ctrl+Up
+
+[gamepad]
+fire = rt                     ; a trigger pressed past half way counts as a button
+chaff = lt
+throttle = absolute           ; step (default: held triggers step it) | absolute | off
+throttle_axis = righty        ; rt, lt, triggers (RT-LT), leftx, lefty, rightx, righty
+look_x = none                 ; the right stick is the throttle now
+look_y = none
+curve = 1.5                   ; finer control near the centre
+invert_y = false
+```
+Key names: a single character (the unshifted key: `a`, `5`, `` ` ``, `'`...), `Space Enter Esc Backspace Tab Comma Period Slash Minus Equals`, `F1`..`F12`, `Up Down Left Right Home End PgUp PgDn Ins Del Kp5 KpMinus KpPlus` (the keypad digits are the same PC keys as the cursor block: `Kp8` = `Up`), with `Shift+` / `Ctrl+` in front. A key that no binding names keeps its plain meaning unless that action was rebound (rebinding `fire` to `x` frees Space). Bindings only apply in flight: the front end, the menu bar, pause and prompts keep their keys and pad layout. Action names: `stick_forward stick_back stick_left stick_right stick_forward_left stick_forward_right stick_back_left stick_back_right stick_centre look_up look_down look_left look_right look_centre throttle_0 throttle_15 throttle_30 throttle_45 throttle_100 throttle_up throttle_down gear brakes airbrake fire weapon_prev weapon_next target_next target_prev flare chaff jammer_e jammer_r waypoint_next waypoint_prev time_x2 view_cockpit view_reverse map view_side view_side2 view_chase view_front view_track view_orbit view_to_target view_from_target view_overhead view_overhead_lower view_target zoom_in zoom_out panel hud_colour_next hud_colour_prev rwr_range_up rwr_range_down menu pause end_mission eject rearm quit help` (the defaults file lists each with its key). **F12** in flight shows the current bindings.
+
+**Absolute throttle.** With `throttle = absolute` the axis sets the throttle directly: when it moves to another 5 % mark the game sends the `6` / `` ` `` presses that take the throttle there, so the flight model sees exactly what the keys would do (same steps, same limits; replays stay deterministic) and the keys still work while the axis rests. A flight stick's lever (`[joystick] throttle_axis = auto`: axis 2, or 3 with a twist rudder) follows the lever in timed 5 % steps by default (`throttle = step`), or jumps with `absolute`. The original has no rudder, flaps or yaw control, so there is no rudder axis.
 
 ## Running the tests
 ```sh
@@ -59,7 +97,7 @@ tests/run_all.sh --only fm,ai  # chosen suites (--list shows them)
 The suites compare the port with DOSBox captures of the original (`build/shots`, `build/dosbox-*`) and with the original code run under unicorn, so they need your game data in `su25/`, `build/assets` (`ealib.py extract`) and `build/re/SU25_UNP.EXE` (`unexepack.py`); the emulator suites (fm, collide, sound, weapons, ai) are skipped without unicorn. All Python-using scripts honour `PY` (alias `PYTHON`), defaulting to `.venv/bin/python` if it exists, else `python3`. Per-suite logs go to `build/test-logs/`. For CI, configure with `cmake -DSTURMOVIK_WERROR=ON` to make compiler warnings errors.
 
 ## Controls
-Run `./build/cmake/sturmovik --data su25` and the game starts with the title sequence (any key: the pilot roster; Esc: quit prompt). The roster always comes first, even with a saved pilot (`--no-roster` skips it like the original does when a pilot is already active). Menus show their keys on screen; in flight, **F12** shows this table over the paused game.
+Run `./build/cmake/sturmovik --data su25` and the game starts with the title sequence (any key: the pilot roster; Esc: quit prompt). The roster always comes first, even with a saved pilot (`--no-roster` skips it like the original does when a pilot is already active). Menus show their keys on screen; in flight, **F12** shows the current bindings over the paused game. These are the defaults; every in-flight key, button and axis can be changed in the settings file (see "Settings").
 
 **Flying (keyboard, as the original)**
 | Key | Action |
@@ -77,9 +115,10 @@ Run `./build/cmake/sturmovik --data su25` and the game starts with the title seq
 | F1 F2 F3 | cockpit, reverse, campaign map |
 | F4 / sF4, F5 / sF5, F6 / sF6 | side views, chase / front, track / orbit |
 | F7 F8 F9 F10 | player→target, target→player, overhead, target cockpit |
-| + / −, shift-arrows | zoom, look around |
-| Backspace, h | panel on/off, HUD colour |
-| , / . | terrain detail |
+| + / −, ctrl-arrows | zoom, look around |
+| Backspace, h / H | panel on/off, HUD colour next / previous |
+| , / . | RWR scope range |
+| Ctrl-R | rearm (the mission then scores nothing) |
 | Esc, Ctrl-P, Ctrl-Q, shift-C, Ctrl-C | menu bar, pause, end mission, eject, quit |
 
 Take-off: `5` for full power, wait for speed, tap Down twice to rotate, `g` to raise the gear once climbing.
@@ -111,4 +150,4 @@ Take-off: `5` for full power, wait for speed, tap Down twice to rotate, `g` to r
 
 **F11** in flight switches between the modern and the original display. The same settings can be kept in `$XDG_CONFIG_HOME/sturmovik/modern.cfg` (default `~/.config/sturmovik/modern.cfg`), one `key = value` per line: `modern = 1` (the preset), `res`, `aspect`, `view_dist`, `interp`, `window` (e.g. `1600x900`), `fullscreen`; command-line options override it. The file is read only when playing, never by headless/scripted runs, which use only the options given on their command line. `--view` (the world viewer) takes the same options. Headless screenshots with modern options are the composited hi-res frame (e.g. 1278×600 for `--res 3 --aspect 16:9`).
 
-A flight stick works too: axes 0/1 are the stick, a throttle lever (axis 2, or 3 with a twist rudder) sets the throttle, and the buttons are fire, next target, gear, brakes, weapon −/+, airbrake, waypoint. With several controllers connected, pick one with `SU25_PAD=<part of its name>`.
+A flight stick works too: axes 0/1 are the stick, a throttle lever (axis 2, or 3 with a twist rudder) sets the throttle, and the buttons are fire, next target, gear, brakes, weapon −/+, airbrake, waypoint (all of it, and the pad layout above, can be changed under `[gamepad]` / `[joystick]` in the settings). With several controllers connected, pick one with `SU25_PAD=<part of its name>`.

@@ -41,6 +41,7 @@ SUITES=(
 "hud           |      |tests/hud/regress.sh"
 "cockpit       | slow |tests/cockpit/regress.sh"
 "pad           |      |tests/pad/run.sh"
+"save          |      |tests/save/run.sh"
 "strike        |      |tests/weapons/strike.sh"
 "ai-fly        |      |tests/ai/run.sh fly"
 "modern        |      |tests/modern/run.sh"
