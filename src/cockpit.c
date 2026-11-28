@@ -514,25 +514,8 @@ static int cell_of(int32_t v, int n) /* (v >> 24) clamped */
     return c;
 }
 
-static void rwr_debug(void)
-{
-    static bool done;
-    if (done || !getenv("CKDEBUG")) return;
-    done = true;
-    const robj *p = s_g->player;
-    for (int i = 0; i < s_g->world.npool; i++) {
-        robj *o = &s_g->world.pool[i];
-        if (!(obj_flags(o) & 0x2000)) continue;
-        int x, y;
-        bool in = project(o, &x, &y);
-        fprintf(stderr, "rwr obj %d desc %04x cls %04x flags %04x d %ld -> %d,%d %s\n", i, o->desc, cls_of(o), obj_flags(o),
-                (long)((labs(o->z - p->z) + labs(o->x - p->x)) >> 8), x, y, in ? "in" : "");
-    }
-}
-
 static void rwr_update(void) /* 3f10 */
 {
-    rwr_debug();
     rworld *w = &s_g->world;
     const robj *p = s_g->player;
     int here = cell_of(p->z, w->gh) * w->gw + cell_of(p->x, w->gw); /* world_cell_at 1ec0:58a6 */
@@ -1156,7 +1139,7 @@ bool cockpit_load(game_t *g) /* c6aa */
     display_init(&s_hz, 0x2f38, 64, 126, 32, 26, 0, 0, 63, 126, "hz_frg.msk");
     lamp_colours();
     gauges_init();
-    if (getenv("CKDEBUG")) {
+    if (getenv("CKDEBUG")) { /* for tests/cockpit/fit.c hp= */
         fprintf(stderr, "cockpit: hardpoints");
         for (int i = 0; i < MIS_STATIONS; i++) fprintf(stderr, " %d", g_career.p.hardpoints[i]);
         fprintf(stderr, ", station %d\n", g_stores.station);
