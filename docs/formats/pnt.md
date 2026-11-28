@@ -163,7 +163,7 @@ instead. F117 f17, HOKUM f94 and SU25 sub-model 0 f17 are also unreferenced. SPH
   exact screen alignment is unknown.
 * **Rotors** (APACHE, BLACK, HOKUM, KA27) are fans of 12 dithered triangles around the hub,
   drawn all at once as a translucent disc. The game may rotate or animate them. Not checked.
-* **RUNWAY** sub-model 1 ends with a type-4 record: a far callback to 38bf:059d at vertex 8 (the "radius" 10431 = 0x28bf is the segment). Not ported yet.
+* **RUNWAY** sub-model 1 ends with a type-4 record: a far callback to 38bf:059d at vertex 8 (the "radius" 10431 = 0x28bf is the segment). That routine is an empty stub (`push bp; pop bp; retf`), so nothing is drawn.
 * **Sphere and disc semantics** (screen-space circle versus ball, what `pat` means on SMOKE: 0x28/0x14/0x41)
   are unverified.
 * **Not decoded:** header bytes H+2..9 and H+12, descriptor fields +0..+17, the per-sub-model
