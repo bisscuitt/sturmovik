@@ -10,7 +10,7 @@
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
-PY=${PY:-python3}
+. "$REPO/tests/pyenv.sh"
 : "${SU25_DATA:=$REPO/su25}"
 : "${SU25_UNP:=$REPO/build/re/SU25_UNP.EXE}"
 : "${FMD:=$REPO/build/assets/su25.fmd}"
