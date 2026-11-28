@@ -32,6 +32,11 @@ add_executable(sturmovik
     src/overlay.c
     src/missiontool.c
     src/fm.c
+    src/x86.c
+    src/sound.c
+    src/soundtool.c
+    third_party/nuked-opl3/opl3.c
 )
 target_compile_options(sturmovik PRIVATE -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(sturmovik PRIVATE SDL3::SDL3 m)
+set_source_files_properties(third_party/nuked-opl3/opl3.c PROPERTIES COMPILE_OPTIONS "-w")
