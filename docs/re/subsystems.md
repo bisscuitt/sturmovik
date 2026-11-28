@@ -244,19 +244,17 @@ exit:  config_save 3857:056e (su25.cfg incl. pilots); remove timer/kbd; sound_sh
 
 ## 6. Player, flight model, weapons, damage, HUD (1068 + 2e81 + 34b6)
 
-- **Flight model (34b6, 14 KB, mostly unnamed yet).**
-  - `fm_create` 34b6:0042 loads `su25.fmd` (698 bytes). The file *is* the 0x2b8-byte FM state block, mostly 0x20-byte records of 24.8 fixed longs (value/max/min/rate style, e.g. ±120, 100). Far pointer DS:e5fb; the owning object is at +0x29c.
-  - `fm_update` 34b6:1005 (per frame):
-    - dt = clock − [+0x298], minimum 1;
-    - stick via 0ffb (DS:d95c/d95e);
-    - state machine on +0x2a6 (1, 2, 6, 7 = STALL), then nine sub-steps (350a, 2cfa, 35cf, 2b26, 2edf, 03b7, 0561, 2ccb, 03b7);
-    - copies speed to the player brain (DS:e462+0x1a);
-    - returns +0x2a0 (collision object).
-  - Known fields: +0x1a9 thrust, +0x23e G (G = (v*100+0x6400)/100/256), +0x2a6 status.
-  - `fm_handle_key` 00e9 covers throttle 1..5 and +/-, `g` gear, and more.
-  - `.fme` (su25.fme, 576 bytes) holds 16 interpolation curves (0x24 bytes each). 34b6:147d loads it per object, and 34b6:1502 looks a curve up with obj[+0x23f]+1 against obj[+0xed] (probably airspeed; per the fonts/masks agent).
-  - `su25.fmd` is loaded verbatim as the *live player aircraft object*: the far pointer is DS:e5fb (Ghidra label `DAT_41db_e5bb`), and `fm_update` also keeps it at DS:e73e.
-  - The damage model is also here: "CANNON DAMAGED"/"HARDPOINT n DAMAGED" strings in far seg 3bc8 are referenced from 34b6:0fdd/260c.
+- **Flight model (34b6), fully ported: `src/fm.c`, field map `docs/formats/fmd.md`.**
+  - `fm_create` 0042: su25.fmd *is* the state block (0x2ba bytes; far ptr DS:e5fb, DS:e77e during an update; +0x29c object, +0x2a2 curves from `<name>.fme` via 147d). Gear height +0x284 = model descriptor +0x28; fuel = +0x202 + DS:2cc2 (drop tanks); trim copies; then 0716 puts it on the ground (status 1) and 0561 sets the parked attitude (pitch 8 = 1 deg for the Su-25, as fitted against DOSBox).
+  - Globals: DS:e777 dt, e779 alt-key, e77a/e77c working stick x/y (e77a is >>3 while stalled), e7be/e7c2/e7c6 forces (forward/side/vertical), e7ca/e7ce/e7d2 accelerations, DS:010a climb = −(+0x154), brain +0x1a = speed.
+  - `fm_update` 1005: dt = clock − (+0x298) (16-bit, ≥ 1); 0e54 engine (thrust spools toward the throttle after a delay, fuel burn every 256 ticks, "out of fuel" 3bc8:01ce); status step: 1 → 0778+214f ground, 6 → 2331 flying, 7 → 0b5b stalled, 2 → nothing; then (status ≠ 0) 350a kinematics (body speeds → world velocity through matrix_from_angles 453a/af51; body rates → Euler rates 3364 with the pitch clamped to ±75 deg), 2cfa turbulence (random gusts, rng), 35cf integrate (angles wrap; over the top mirrors pitch and flips roll/heading), 2b26 move the object (clamped to the world rectangle DS:e62f..e641 = 0..DS:1dfa/1e06[year]) and write its angles, 2edf surface (32e6:014e point query at the gear height: landable objects with flag 0x8000 set +0x27c, others → +0x2a0 = hit → crash), 03b7 ground contact (touchdown: 02ec limits + 036e "on a runway" via 1068:7d7e/7c52 → status 1, else crash), 0561 ground pitch, 2ccb (no-op), 03b7; 0527 status-change flag.
+  - Forces 2082: 1854 thrust − ram drag, 19b8 parasitic + induced drag (AoA, G), gear (d/8), airbrake (d/2), wheel brakes, side force; 1d93 lift above curve 1's minimum speed + vertical damping; 1e8e gravity in body axes; each divided by the mass (+0x21c) and integrated with the record's accel limits (1ff2).
+  - Controls: in flight the stick y drives the G record (+0x23e) and the pitch-rate record, the G record drives the AoA record; stick x drives roll rate (and opposite yaw); 1666 adds the coordinated-turn heading rate. Records are 0x20-byte value/target/max/min/rate/return-rate blocks (fmd.md).
+  - Envelope 1596 with su25.fme curve G+1: 1 = stall → status 7 (pitch target +0x272, stall timer +0x276, stick pushed by 40..90 depending on how far below the stall speed), 2 = above the ceiling → message 3bc8:0246 and flame-out (+0x26a = 0 until back inside), 3 = overspeed → drag doubled.
+  - `fm_handle_key` 00e9: '1'..'5' presets (0/15/30/45/100 %, capped by +0x1b0 or +0x1c0 when damaged), '6' +5 %, '`'/'@' (0x60 after |0x20) −5 %, 'g' gear (airborne only), 'b' wheel brakes, 'v' airbrake. `maybe_fm_query` 078e is the damage hook (1 engine max, 2 drag, 4 roll authority, 0x20 lift; pct 1..100) called from damage_effects_tick.
+  - Inputs: the stick DS:d95c/d95e (±110) is written by joy_read_axes 2d3d:007d, the mouse callback 3926:0162 or, with keyboard control (DS:d956 = 2), stick_nudge 1068:16fc (±0x24 per arrow press, kept within ±110). player_aircraft_update 2e81:00bc clamps it to DS:d961..d96b (±110, halved by damage) and adds the damage offsets DS:e807/e809 for the FM call only.
+  - Quirks reproduced: 1666 reads two uninitialised locals when the speed is ≤ 0 (stack residue of the previous call: 26be's return address 0x26db, 31ac's step, 2750's saved target or the caller's BP); fixdiv 2cc5:00fe returns 0 (or +1.0 for negative quotients) on overflow; at exactly 5 ticks per frame the Su-25 cannot leave the runway (vertical speed settles at −255/256 and the 16-bit velocity transform drops it) — confirmed under emulation and in DOSBox (hands-off at full throttle it is still rolling at 500 kt after 40 s).
+  - Verification: `tests/fm/run.sh` runs the original code under unicorn against the C port: per-routine randomized tests and scripted closed-loop flights (takeoff, turns, stall with tail slide and recovery, landing), bit-identical every tick.
 - **Player state.**
   - Player object far pointer DS:011c; brain DS:e462 (+0x1b speed; the HUD shows v*3281/3600).
   - Alive state DS:d974 (0 flying, 1 crashing, 2 dead); result DS:e3a3 (fate: 0 ok, 1/2 injured, 3..6 killed, 7 missing).
@@ -479,12 +477,12 @@ exit:  config_save 3857:056e (su25.cfg incl. pilots); remove timer/kbd; sound_sh
 3. **2D and front end.** `draw_text`, `gfx_fill_rect`, `blit_rect`, popups, the report/template engine (2f5e:0415, read its switch from the raw bytes), then title → roster → Pravda → mission select → briefing. Mostly deterministic, so screenshot diffs against DOSBox work well here.
 4. **3D renderer.** Q14 trig tables (copy them from 3af9/3ab9), `matrix_from_angles`, the projection with 2^zoom focal length, Manhattan LOD/cull, layer + distance painter's sort, the horizon split, BSP polygon walk, Sutherland-Hodgman clip, `gfx_fill_polygon`. The model compiler can be replaced by a plain transform loop.
 5. **World and mission loader.** The 199N.w/.S placement format (1068:81d2). Then run the mission overlays with a micro-interpreter for their 14-instruction subset, or hand-port them (sec. 5).
-6. **Flight model** (34b6): needs a dedicated pass. Map the su25.fmd fields and the nine `fm_update` sub-steps.
+6. **Flight model** (34b6): done (`src/fm.c`, emulator-verified). Still to wire: the 32e6 collision query and the runway lists for the game loop.
 7. **Weapons, damage, AI, sound driver emulation** (adldrive.drv + .sng sequencer).
 
 ## 15. Open questions
 
-- The flight model internals (34b6: 1005's sub-steps, fmd record semantics, the .fme format, damage tables). This is the biggest gap.
+- Flight model: the per-frame tick count of the real game (frame time decides whether the Su-25 can rotate at all, see sec. 6); the 32e6 collision code (port with the world grid); the damage tables of 1068:dcbf that call the FM damage hook.
 - AI behaviour code: 1068:472a/51e0/6d20 (asm or garbled decompile). SAM/AAA/fighter logic.
 - Mission overlays: the event codes the per-object AI scripts send (attr 0x89, resolved by 8074, sent by `ai_behaviour` 1068:5340). Whether `ai_behaviour`'s first pass at object creation draws random numbers (affects --picks scripts after the first dynamic mission object).
 - Sound driver internals and fns 8/0xa/0xc; the sfx id → sound mapping; the .sng format.

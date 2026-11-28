@@ -686,8 +686,55 @@
 34b6:0008	fm_load_file	try 2e63:000c then EALIB
 34b6:0042	fm_create	load su25.fmd flight-model block (0x2b8 bytes) bound to aircraft obj
 34b6:00e9	fm_handle_key	throttle '1'..'5','+/-', 'g' gear (sfx) ...
-34b6:078e	maybe_fm_query	called from 1068:dcbf
+34b6:078e	fm_damage	damage hook (what 1 engine, 2 drag, 4 roll, 0x20 lift; pct 1..100), from 1068:dcbf
 34b6:1005	fm_update	per-frame flight dynamics
+34b6:02ec	fm_landing_bad	touchdown outside limits (gear up, |bank|,|pitch|,speeds vs +0x198..+0x19f) unless easy landings
+34b6:036e	fm_on_runway	min(1068:7d7e, 1068:7c52) <= 0
+34b6:03b7	fm_ground_contact	touchdown -> status 1 (sfx) or crash
+34b6:0527	fm_status_edge	+0x2a8/2aa previous status, +0x2b0 changed flag
+34b6:0561	fm_ground_attitude	status 1: pitch limited by gear geometry +0x1a0/+0x1a2
+34b6:0716	fm_ground_init	status 1 + ground attitude (end of fm_create)
+34b6:0778	fm_zero_pitch	L(+0xac) = 0
+34b6:08ec	fm_set_status	status 1 landed / 2 crashed / 7 stalled with their resets
+34b6:0b4c	fm_step_ground	0778 + 214f
+34b6:0b5b	fm_step_stalled	status 7: nose-down push, stall timer +0x278
+34b6:0e54	fm_engine	thrust spool toward throttle, fuel burn, out of fuel message
+34b6:0ffb	fm_identity	returns its argument (stick hook)
+34b6:1136	fm_interp	(x-xa)*(yb-ya)/(xb-xa)+ya via muldiv
+34b6:1168	fm_env_stall	envelope: below stall boundary -> 1
+34b6:127f	fm_env_ceiling	envelope: above ceiling -> 2
+34b6:138a	fm_env_overspeed	envelope: beyond max speed -> 3
+34b6:147d	fm_load_curves	load <name>.fme into +0x2a2
+34b6:1502	fm_curve	curve by id (byte +0) among 16
+34b6:1564	fm_curve1_speed	first speed of curve 1 (0xa0 if none)
+34b6:1596	fm_envelope	curve G+1: 0 inside, 1 stall, 2 ceiling, 3 overspeed
+34b6:1666	fm_turn_rates	coordinated turn heading rate +0x6c and yaw +0x40
+34b6:1854	fm_force_thrust	thrust minus ram drag into DS:e7be
+34b6:19b8	fm_force_drag	drag, induced drag, gear/airbrake/brakes, side force
+34b6:1d93	fm_force_lift	lift + vertical damping into DS:e7c6
+34b6:1e8e	fm_force_gravity	gravity in body axes
+34b6:1ff2	fm_rec_integrate	record += clamp(accel)*dt, then 2750
+34b6:2082	fm_forces	sum forces, /mass, integrate speed records
+34b6:214f	fm_ground_controls	status 1 step: controls, forces, lift-off -> status 6
+34b6:2331	fm_step_flying	status 6: G/AoA/roll inputs, forces, envelope
+34b6:26be	fm_rec_center	target 0 at return rate +0x14
+34b6:26df	fm_rec_speed_scale	scale by sin(speed) below speed 90
+34b6:2750	fm_rec_limit	pull value back into [min,max] at rate +0x10
+34b6:27c7	fm_clamp	clamp long into [lo,hi]
+34b6:280c	fm_stick_rate_neg	-rate*stick/110*dt
+34b6:28ce	fm_stick_rate	rate*stick/110*dt
+34b6:2990	fm_target_clamp	clamp target to [min, max*stick/110]
+34b6:2a5b	fm_target_clamp2	identical to 2990
+34b6:2b26	fm_move_object	apply displacement, world bounds, object angles
+34b6:2ccb	fm_nop	reads only
+34b6:2cfa	fm_turbulence	random gusts (rng) on +0x158
+34b6:2edf	fm_surface	32e6:014e query: landable object height or collision
+34b6:31ac	fm_rec_approach	value toward target by rate*dt/256
+34b6:3239	fm_rec_wrap	wrap value between max and min
+34b6:329d	fm_body_to_world	body speeds -> world velocity +0x14c
+34b6:3364	fm_body_to_euler	body rates -> Euler rates +0x60
+34b6:350a	fm_kinematics	329d + 3364
+34b6:35cf	fm_integrate	displacement and attitude integration
 382d:0008	timer_install	INT8 -> 382d:0080, PIT ch0 mode3 divisor 0x1233 (~256 Hz)
 382d:0059	timer_remove	restore INT8, divisor 0 (18.2 Hz)
 382d:0080	timer_isr	DS:30d0++, DS:e605/e607++, sound_tick, every 8: shake update, every 4: joystick buttons -> DS:d96f + edge counters DS:0104/0105; chains BIOS via cs:0006 accumulator (-0xb6, +0xa00) (Ghidra missed)
