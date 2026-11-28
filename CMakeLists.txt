@@ -32,6 +32,9 @@ add_executable(sturmovik
     src/overlay.c
     src/missiontool.c
     src/fm.c
+src/geom.c
+src/weapons.c
+src/damage.c
     src/game.c
     src/help.c
     src/hud.c

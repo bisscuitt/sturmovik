@@ -669,6 +669,30 @@ static void draw_sphere(int fi)
     g_r.faces++;
 }
 
+/* type 4: far callback +3 (off, seg) at the projected vertex +7 (EXPLOSIO 1068:3c27; RUNWAY
+ * lights 38bf:059d is not ported) */
+render_hooks g_render_hooks;
+
+static void draw_callback(int fi)
+{
+    uint32_t f = g_m->face_at[fi];
+    int i = exe_u8(f + 7);
+    if (!g_render_hooks.face_cb || i >= g_m->nv || g_v[i].z <= 0) return;
+    vrec *v = pv(i);
+    g_render_hooks.face_cb(g_rec->obj, exe_u16(f + 3), v->sx, v->sy);
+    g_r.faces++;
+}
+
+void render_project(int32_t x, int32_t y, int32_t z, int *sx, int *sy) /* world_to_screen 1ec0:591f */
+{
+    vrec t = {x, y, z, NOT_PROJ, 0};
+    project(&t);
+    *sx = t.sx;
+    *sy = t.sy;
+}
+
+const drec *render_cur_rec(void) { return g_rec; }
+
 static void dispatch(int fi)
 {
     switch (exe_u8(g_m->face_at[fi]) & 7) {
@@ -676,7 +700,8 @@ static void dispatch(int fi)
     case 1: draw_line(fi); break;
     case 2: draw_point(fi); break;
     case 3: draw_sphere(fi); break;
-    default: break; /* 4: far callback (EXPLOSIO 1068:3c27, RUNWAY 38bf:059d) not ported */
+    case 4: draw_callback(fi); break;
+    default: break;
     }
 }
 
