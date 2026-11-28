@@ -114,11 +114,6 @@ extern game_options g_game_opts;
  * the program (window closed). */
 bool game_run(framebuffer *fb);
 
-/* sound effect call point (3402 wrapper offset: 0x378 sfx_0 landing, 0x4dc sfx_09 crash/eject,
- * 0x3b2 sfx_18 click, 0x30a/0x341 sfx_6 long/short (gear/airbrake)...). The sound module
- * provides it; game.c has a weak no-op fallback. */
-void sfx_play(int id);
-
 /* for the menu (menu.c): blocking key (headless: the next scripted key), view change
  * (set_view_mode 1068:1593), key queue (1068:dc88), zoom (+1 in, -1 out) */
 int game_wait_key(game_t *g);

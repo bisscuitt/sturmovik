@@ -405,22 +405,68 @@ exit:  config_save 3857:056e (su25.cfg incl. pilots); remove timer/kbd; sound_sh
 ## 9. Sound (3402, 3aab)
 
 - **Driver loading.** `sound_init` 3402:0002 loads `DS:2c7a[dev]` (ibmdrive/adldrive/tnddrive/cmsdrive.drv) from the archive. Its header is u16 size, u16 hdrlen. The entry point is far `seg+((hdrlen+15)>>4):0000`, stored at DS:b8c4.
-- **Calls.** All calls go through `call_driver_far` 2cc5:060f(fnptr, fn, a, b, c), which pushes flags because the driver returns with iret. The driver dispatches `fn<0x20` through a near table at file offset 0x35.
+  - The function then calls fn 0x12 (init). For AdLib it also calls fn 0x1e(0, d), where d = clamp(`cpu_benchmark` − 0x14, 0, 0xe) + 6 sets the register-write busy-wait.
+  - `sound_shutdown` 00ed: stop song, fns 0x0a, 8, 6, 6, free.
+- **Calls.** All calls go through `call_driver_far` 2cc5:060f(fnptr, fn, a, b, c) as a far cdecl call. The driver returns with RETF and dispatches `fn<0x20` through a near table at code 0x25 (file 0x35).
+  - `drv_call` 0268 is unconditional. `drv_call_if_enabled` 02a0 only calls when DS:d973 bit 0 is set.
+  - Full function list and internals: `docs/formats/sng.md`.
 
   | fn | Purpose |
   |---|---|
-  | 0x00 | play sfx id |
+  | 0x00 | play sfx (id, a, b) |
+  | 0x02 | stop sfx id |
+  | 0x04 | update sfx args (engine pitch/volume) |
   | 0x06 | tick (called from the INT 8 ISR at 256 Hz) |
-  | 0x08 / 0x0a | off/mute |
-  | 0x0c | on |
+  | 0x08 | all off (= 0x18) |
+  | 0x0a / 0x0c | mute / unmute |
   | 0x12 | init |
-  | 0x16 | play song (far pointer) |
-  | 0x18 | stop song |
+  | 0x16 / 0x18 | play song (far pointer) / stop song |
   | 0x1e | AdLib delay |
 
-- **Music.** `*russi.sng` (DS:2cb6[dev]); Tandy uses cmsrussi. Loaded by 3402:0138, played by 01ba, stopped by 017d.
-- **Sfx.** Wrappers 3402:0378..0580 use ids 0, 1, 6, 7, 9, 0x0e, 0x0f, 0x10, 0x12, 0x15, 0x16, 0x18. `sound_update_frame` 059d runs the engine/warning state machine (DS:b8b6..b8ca).
-- **Port plan.** Emulate the driver API in C: fn 0 plays an sfx, fns 0x16/0x18 handle the song, fn 6 ticks the sequencer. Play `adlrussi.sng` through an OPL emulator by reimplementing `adldrive.drv`'s sequencer, which needs its own disassembly.
+- **Flags DS:d973.** Bit 0 enables sound (`quiet` clears it). Bit 1 enables engine and external sounds plus the launch warnings. Bit 2 enables the lock warnings and also the launch warnings. `sound_apply_enable` 01e8 (in-flight SOUND menu 2d62:0925..0943) calls fn 0x0c, or fns 8 and 0x0a.
+- **Music.** There is only one tune, `*russi.sng` (DS:2cb6[dev]; Tandy and CMS share cmsrussi). It plays only in the intro/title sequence `maybe_title_sequence` 2f5e:2c44:
+  - `music_load` 0138 → `sound_init` → `music_play` 01ba (fn 0x16) when the sequence starts.
+  - Ctrl-C/Esc there: `sound_mute` 0222 → exit-to-DOS prompt → `sound_unmute` 0245.
+  - Any other key: `music_stop_free` 017d (fn 0x18), then `sound_shutdown`.
+  - `game_main` calls `sound_init` again at 1068:0353 (no music) and `sound_shutdown` at 03b7. It mutes and unmutes around several modal key handlers (1068:04c9/04d3, 05ec/05f6, 0625, 07bf/07cf).
+  - The other front-end screens (roster, Pravda, briefing, debrief) are silent.
+- **Sfx ids** (driver fn 0; the names are the port's `SFX_*` in `src/sound.h`):
+
+  | id | sound | played by |
+  |---|---|---|
+  | 0x00 | touchdown thump | `player_aircraft_update` 2e81:017b when FM status becomes 1 (on ground); FM ground contact 34b6:04c3 |
+  | 0x03 | radar-lock warble (loop) | `sound_update_frame`: DS:e66b ≠ 0 (a radar launcher tracks the player) |
+  | 0x04 | radar-missile launch tone (loop) | `sound_update_frame`: DS:e673 ≠ 0 (radar missile in flight at the player) |
+  | 0x05 | IR-lock beeps (loop) | `sound_update_frame`: DS:e66f ≠ 0 |
+  | 0x06 | motor whine (loop) | `sfx_6_long` 030a (gear key `g`, 0x100 ticks) / `sfx_6_short` 0341 (key `v`, 0x40 ticks) via `fm_handle_key` 34b6:02a9/02e4; external views of class-kind 2 objects, and of turning kind-4 vehicles (1 s) |
+  | 0x07 | cannon burst ×3 | `fire_weapon` 1068:3644 → 03d5 when the weapon's projectile model is 0x4e12 (gun); AI guns seen from view 7/8 (`ai_vehicle_move` 1068:70e6 → 044c) |
+  | 0x09 | big explosion | `projectile_detonate` 1068:a85f/a93a (player hit ≥ 0x32 / object destroyed), `player_death_finalize` 1068:9819, crash in `player_aircraft_update` 2e81:01d8, `game_main` 1068:075d (eject) |
+  | 0x0e | — | 1068:1cf6 and 1068:c688 (set an object's +0x45 / +1 bit 1 event with a time stamp) |
+  | 0x0f | small hit / bullet impact | `projectile_detonate` 1068:a886 (player hit < 0x32 by a non-explosive), `maybe_sfx_nearby` 04f9 (impact within Manhattan distance 4 of the camera, outside the cockpit) |
+  | 0x10 | explosive hit | `projectile_detonate` 1068:a886/a92e (player hit by an explosive, object damaged by a missile (model 0x6052)) |
+  | 0x12 | nearby explosion | `maybe_sfx_nearby` 04f9 for explosive projectiles |
+  | 0x14 | engine (loop, args pitch 0..300, volume 0..200) | `sound_update_frame`: own engine pitch = 2·(thrust FM+0x1a9 [+ \|speed\|/16 when thrust ≥ 25]) ≤ 300, volume 200 (ejected: 0, 50); fn 4 when the pitch changes. In views 7/8, another aircraft: (0x96 + speed/4, 0x96) |
+  | 0x15 | release ×3 / flare-chaff pop | `fire_weapon` for model 0xa9e4 stores (arg 3); `drop_flare` 1068:968b, `drop_chaff` 96ce |
+  | 0x16 | missile launch whoosh | `fire_weapon` for other stores, unless sfx 6 is running; it also resets DS:e775 so the engine restarts |
+  | 0x17 | rotor chop (loop) | `sound_update_frame`: views 7/8 on a class-kind 1 object (helicopter) |
+  | 0x18 | click | `sfx_18` 03b2: camera shutter (`fire_weapon` 1068:3428), brake key `b` (34b6:02bd), `game_main` 1068:0697 |
+  | 0x19 | IR-missile launch tone (loop) | `sound_update_frame`: DS:e677 ≠ 0 and no radar missile |
+
+  The driver also has ids 1, 2, 8, 0x0a..0x0d, 0x11 (part of 0x10's script), 0x13 (a second engine) and 0x1a+ (PC song instruments). The game never plays them.
+  The threat counters are indexed by seeker type: 0 = radar (decoyed by chaff), 2 = IR (decoyed by flares). DS:e66b[] counts launchers tracking the player (1068:af57), DS:e673[] counts missiles homing on him (1068:aef3).
+- **`sound_update_frame` 3402:059d** (called once per frame from `game_main` 1068:13d9; the decompile is wrong, read the asm). Port: `sound_update_frame()` in `src/sound.c`.
+  - Locals come from the view (DS:d970, only when d973 bit 1 is set):
+    - views 0,1,2,6,11,12,14,15 → own engine, if player object +2 bit 0 is set and DS:e806 = 0.
+    - view 9 → own engine.
+    - views 7/8 → the subject DS:011a, if (+2 & 0x801) = 0x801 and its brain (1068:742a) +0x0c ≠ 0, by class kind (1068:741c, +0x12): 0 aircraft engine, 1 rotor, 2 motor, 4 vehicle. For a vehicle with brain +0x0d set and descriptor not 0x7db2/0x83a4/0x82b4, when object+0x12 / 8 changes, DS:2cc0 takes the new value and DS:b8c8 = clock + 0x100.
+  - The four warning loops 3/5/4/0x19 (state DS:b8bc/b8b6/b8be/b8b8) are mutually exclusive. They need cockpit HUD DS:d95b and not ejected DS:bab4. Changing one starts or stops it and clears the other three.
+  - Motor 6 (DS:b8ba) runs while wanted or while clock < DS:b8c8, and suppresses everything below.
+  - Then come rotor 0x17 (DS:b8c2), the subject's engine 0x14 (DS:b8c0) and the own engine 0x14 (DS:e775 = last pitch).
+- **Port.** `src/sound.c` runs the original driver machine code from the user's archive on a small 8086 interpreter (`src/x86.c`).
+  - Port writes 0x388/0x389 go to Nuked-OPL3 (OPL2 mode); 0x42/0x43/0x61 go to a PIT-channel-2 square wave.
+  - The tick runs at 1193182/0x1233 Hz in the SDL audio thread, or headless via `sound_render`.
+  - `tests/sound/compare.sh` checks the per-tick register-write stream against the same driver under unicorn (`tests/sound/drvtrace.py`). It is identical for both songs and all 26 sfx ids on AdLib and PC speaker.
+  - Tandy/CMS (SN76489 / SAA1099) are not emulated.
 
 ## 10. Input and timer
 
@@ -493,14 +539,14 @@ exit:  config_save 3857:056e (su25.cfg incl. pilots); remove timer/kbd; sound_sh
 4. **3D renderer.** Q14 trig tables (copy them from 3af9/3ab9), `matrix_from_angles`, the projection with 2^zoom focal length, Manhattan LOD/cull, layer + distance painter's sort, the horizon split, BSP polygon walk, Sutherland-Hodgman clip, `gfx_fill_polygon`. The model compiler can be replaced by a plain transform loop.
 5. **World and mission loader.** The 199N.w/.S placement format (1068:81d2). Then run the mission overlays with a micro-interpreter for their 14-instruction subset, or hand-port them (sec. 5).
 6. **Flight model** (34b6): done (`src/fm.c`, emulator-verified). Still to wire: the 32e6 collision query and the runway lists for the game loop.
-7. **Weapons, damage, AI, sound driver emulation** (adldrive.drv + .sng sequencer).
+7. **Weapons, damage, AI.** Sound is done (`src/sound.c`, the original drivers on an 8086 interpreter, write-stream verified); the game loop still has to call it (sec. 9).
 
 ## 15. Open questions
 
 - Flight model: the per-frame tick count of the real game (frame time decides whether the Su-25 can rotate at all, see sec. 6); the 32e6 collision code (port with the world grid); the damage tables of 1068:dcbf that call the FM damage hook.
 - AI behaviour code: 1068:472a/51e0/6d20 (asm or garbled decompile). SAM/AAA/fighter logic.
 - Mission overlays: the event codes the per-object AI scripts send (attr 0x89, resolved by 8074, sent by `ai_behaviour` 1068:5340). Whether `ai_behaviour`'s first pass at object creation draws random numbers (affects --picks scripts after the first dynamic mission object).
-- Sound driver internals and fns 8/0xa/0xc; the sfx id → sound mapping; the .sng format.
+- Sound: what sfx 0x0e marks (1068:1cf6 / c688); Tandy/CMS driver emulation.
 - Polygon types 1..4 in `draw_bsp` (handlers 1ec0:a365..a5a7), the internals of `gfx_fill_polygon`, and the argument order of `gfx_line` 1d40 and the horizon 7cf6.
 - The exact *.msk mask blit path (probably `blit_rect` with mask bitmaps) and the MCGA present routine details.
 - Globals DS:e3c4/e3c5/e7fd/010e/010f; Ctrl-R; the DS:00dd=0 path in `game_main`.

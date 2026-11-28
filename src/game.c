@@ -35,11 +35,11 @@
 #include "model.h"
 #include "platform.h"
 #include "render_int.h"
+#include "sound.h"
 
 game_t g_game;
 game_options g_game_opts = {NULL, 6, 6, 200000, NULL, 0};
 
-__attribute__((weak)) void sfx_play(int id) { (void)id; }
 
 void game_message(const char *text, int seconds) { hud_message(text, seconds); }
 
@@ -348,10 +348,15 @@ static void fm_msg_hook(void *u, int off, int seconds)
     game_message(fm_string(off), seconds);
 }
 
+/* the FM calls the 3402 wrappers by offset: 030a sfx_6_long (gear), 0341 sfx_6_short (airbrake),
+ * 03b2 sfx_18 (wheel brakes) */
 static void fm_sfx_hook(void *u, int which)
 {
     (void)u;
-    sfx_play(which);
+    if (which == 0x30a) sound_gear(true, (int32_t)g_game.clock);
+    else if (which == 0x341) sound_gear(false, (int32_t)g_game.clock);
+    else if (which == 0x3b2) sound_camera();
+    else sfx_play(which);
 }
 
 /* player_aircraft_create 2e81:0007 (fm_create 34b6:0042) */
@@ -408,7 +413,7 @@ static void player_death_finalize(game_t *g)
     uint16_t gear = exe_u16(exe_dsa(pl->desc) + 0x28);
     if ((pl->y >= 0 && (uint32_t)pl->y <= gear) || !(pl->flags & OBJ_ACTIVE)) {
         g->player_dead = 2;
-        sfx_play(0x4dc);
+        sfx_play(SFX_EXPLOSION); /* sfx_09 */
         /* player_explode / maybe_effect_spawn: explosions are the weapons stage */
         pl->flags &= ~OBJ_ACTIVE;
         g->shadow->flags &= ~OBJ_ACTIVE;
@@ -469,7 +474,7 @@ static void player_update(game_t *g)
     player_sync(g);
     int st = fm_status(f);
     if (st == FM_GROUND && before != FM_GROUND) {
-        sfx_play(0x378); /* sfx_0: touchdown */
+        sfx_play(SFX_SELECT); /* sfx_0: touchdown */
     } else if ((st == FM_CRASHED && before != FM_CRASHED) || hit) {
         if (hit == -1) {
             if (st == FM_GROUND) return;
@@ -478,7 +483,7 @@ static void player_update(game_t *g)
              * 1068:b02b (scoring: weapons stage) */
             mission_notify_kill((uint16_t)hit);
         }
-        sfx_play(0x4dc);
+        sfx_play(SFX_EXPLOSION); /* sfx_09 */
         /* player_explode: the explosion is the weapons stage */
         if (!g->ejected) g_career.fate = 4;
         player_crash_begin(g);
@@ -721,7 +726,7 @@ static void eject(game_t *g) /* shift-C: game_main 1068:071d + eject 1068:e091 *
     g_ej.phase = 0;
     g_ej.timer = (uint16_t)(g->clock_sec + 2);
     g->seat->desc = 0xaa2e;
-    sfx_play(0x4dc); /* sfx_09 */
+    sfx_play(SFX_EXPLOSION); /* sfx_09 */
     g->panel_on = false;
     g->target = 0;
     g->target_prev = 1; /* DS:011a = the player object */
@@ -844,7 +849,10 @@ static bool handle_key(game_t *g, int k)
     bool kbd = g->control == CTRL_KEYBOARD;
     switch (k) {
     case 0x03: /* Ctrl-C: confirm_exit_to_dos 2ea2:0acf */
-        if (menu_confirm_exit(g)) {
+        sound_mute();
+        bool quit = menu_confirm_exit(g);
+        sound_unmute();
+        if (quit) {
             g_quit = true;
             return false;
         }
@@ -862,7 +870,9 @@ static bool handle_key(game_t *g, int k)
         return true;
     case 0x10: /* Ctrl-P: pause until a key */
         g->paused = true;
+        sound_mute();
         wait_key(g);
+        sound_unmute();
         g->paused = false;
         game_clock_resync();
         return true;
@@ -874,7 +884,11 @@ static bool handle_key(game_t *g, int k)
         return true;
     case 0x1b: { /* Esc: in-flight menu bar 2d62:068c */
         int detail = g_career.detail;
-        if (!menu_run(g)) {
+        sound_mute();
+        bool keep = menu_run(g);
+        sound_unmute();
+        sound_set_flags(g_career.sound_flags); /* the SOUND menu (sound_apply_enable 3402:01e8) */
+        if (!keep) {
             g_quit = true;
             return false;
         }
@@ -890,12 +904,12 @@ static bool handle_key(game_t *g, int k)
     case 'E': case 'e': /* toggle_jammer_b */
         if (g->ejected) return true;
         g->jammer_b ^= 1;
-        sfx_play(0x3b2);
+        sound_camera(); /* sfx_18 */
         return true;
     case 'R': case 'r': /* toggle_jammer_a */
         if (g->ejected) return true;
         g->jammer_a ^= 1;
-        sfx_play(0x3b2);
+        sound_camera(); /* sfx_18 */
         return true;
     case 'H': hud_color_prev(); return true;
     case 'h': hud_color_next(); return true;
@@ -906,13 +920,13 @@ static bool handle_key(game_t *g, int k)
         if (g->ejected) return true;
         if (--g_mis.cur_waypoint < 0) g_mis.cur_waypoint = g_mis.nwaypoints - 1;
         g->waypoint_reached = false;
-        sfx_play(0x3b2);
+        sound_camera(); /* sfx_18 */
         return true;
     case 'z': /* waypoint_next 1068:76ee */
         if (g->ejected) return true;
         if (++g_mis.cur_waypoint >= g_mis.nwaypoints) g_mis.cur_waypoint = 0;
         g->waypoint_reached = false;
-        sfx_play(0x3b2);
+        sound_camera(); /* sfx_18 */
         return true;
     case 'C': eject(g); return true;
     case ',': if (g->terrain_detail < 9) g->terrain_detail++; return true;
@@ -938,7 +952,9 @@ static bool handle_key(game_t *g, int k)
             key_queue_push(0x08);
             return true;
         }
+        sound_mute();
         if (!headless()) show_mission_map(false);
+        sound_unmute();
         game_clock_resync();
         return true;
     case 0x3e00: set_view_mode(g, VIEW_SIDE); return true;
@@ -982,6 +998,22 @@ static bool handle_key(game_t *g, int k)
 }
 
 /* ------------------------------------------------------------------ the loop */
+
+static void sound_frame(game_t *g)
+{
+    const fm_t *f = &g->fm;
+    sound_frame_in in = {0};
+    in.view_mode = g->view_mode;
+    in.cockpit_hud = g->cockpit_hud;
+    in.ejected = g->ejected;
+    in.player_active = (g->player->flags & OBJ_ACTIVE) != 0;
+    in.player_dead = g->player_dead != 0;
+    in.thrust = f->b[0x1a9];              /* FM +0x1a9: thrust percent */
+    in.speed = fm_w(f, 0xed);             /* brain +0x1b (word) */
+    in.clock = (int32_t)g->clock;
+    /* lock/launch counters DS:e66b.., views 7/8 subjects: AI/weapons stage */
+    sound_update_frame(&in);
+}
 
 static void write_shot(game_t *g, const char *path)
 {
@@ -1075,6 +1107,12 @@ bool game_run(framebuffer *fb)
     cockpit_load(g);
     hud_init(g);
     menu_init(g);
+    /* sound_init 3402:0002 + sound_start 2ea2:009f (1068:0353): headless runs stay silent
+     * (no audio device; the driver still runs) */
+    if (sound_init(g_career.sound_device)) {
+        if (!headless()) sound_audio_open();
+        sound_set_flags(g_career.sound_flags);
+    }
     g->stick_x = g->stick_y = 0;
     game_clock_reset(g); /* 1068:037e */
     g->mission_end = 0xffff;
@@ -1128,7 +1166,7 @@ bool game_run(framebuffer *fb)
         if (g->target_prev == 0 && (g->view_mode == VIEW_TO_TARGET || g->view_mode == VIEW_FROM_TARGET || g->view_mode == VIEW_TARGET))
             set_view_mode(g, VIEW_COCKPIT);
         draw_frame(g);
-        /* sound_update_frame 3402:059d: the sound module */
+        sound_frame(g); /* sound_update_frame 3402:059d */
         int k;
         while (g_keyq_n && g_keyq[0] < 0) {
             k = key_queue_pop();
@@ -1151,6 +1189,7 @@ bool game_run(framebuffer *fb)
     fprintf(stderr, "game: mission over at frame %u, clock %us: status %d, dead %d, ejected %d, pos %d,%d,%d\n", g->frame,
             g->clock_sec, fm_status(&g->fm), g->player_dead, g->ejected, (int)(fm_x(&g->fm) >> 8),
             (int)(fm_y(&g->fm) >> 8), (int)(fm_z(&g->fm) >> 8));
+    sound_shutdown(); /* sound_stop 2ea2:00aa, sound_shutdown 3402:00ed (1068:03b2) */
     cockpit_free();
     g_career.ditched = g->ejected;
     /* DS:e60a is set by player_detection_update 1068:a13f (the AI stage): not yet */
