@@ -34,6 +34,7 @@
 #include "mission.h"
 #include "model.h"
 #include "platform.h"
+#include "render_int.h"
 
 game_t g_game;
 game_options g_game_opts = {NULL, 6, 6, 200000, NULL, 0};
@@ -285,6 +286,11 @@ static void world_build(game_t *g)
         if (!o->desc) continue;
         g->objmap[i + 1] = rworld_add(w, o->desc, o->x, o->y, o->z, o->heading, o->global);
     }
+    /* eject_objects_init 1068:de9a: seat (0xaa2e) and canopy (0x527c), hidden */
+    g->seat = rworld_add(w, 0xaa2e, 0, 0, 0, 0, true);
+    g->canopy = rworld_add(w, 0x527c, 0, 0, 0, 0, true);
+    g->seat->flags &= ~OBJ_ACTIVE;
+    g->canopy->flags &= ~OBJ_ACTIVE;
     /* apply_time_of_day: STARS at evening/night with HIGH detail */
     g->stars = NULL;
     if ((g->tod == 1 || g->tod == 2) && g_career.detail > 1)
@@ -590,17 +596,181 @@ static void look(game_t *g, int16_t *v, int d, int lim_lo, int lim_hi, int clamp
     if (g->cockpit_hud && *v > lim_lo && *v < lim_hi) *v = (int16_t)clamp;
 }
 
-static void eject(game_t *g) /* shift-C: 1068:071d */
+/* ---- ejection: eject 1068:e091 / eject_update 1068:e1b2 ---- */
+
+typedef struct {
+    int16_t cur, target, rate; /* velocity (raw/16 per tick), its target, approach rate per 256 ticks */
+} erec;
+static struct {
+    bool active;               /* DS:ba6e */
+    uint8_t chute_ok;          /* DS:ba70: the pilot is alive (fate != 5) */
+    uint8_t phase;             /* DS:baaf: 0 seat, 1 falling, 2/3 chute opening, 4 chute */
+    uint16_t timer;            /* DS:bab0 */
+    erec seat[3], canopy[3];   /* DS:ba77 / DS:ba9b (x, y, z) */
+} g_ej;
+
+/* FUN_1068_df74: rotate a body vector by the object's attitude (matrix_from_angles 453a,
+ * matrix_mul_vec af51) */
+static void body_to_world_v(const robj *o, int16_t *x, int16_t *y, int16_t *z)
+{
+    int16_t m[9];
+    rmat_from_angles(m, o->yaw, o->pitch, o->roll);
+    int32_t v[3] = {*x, *y, *z}, r[3];
+    for (int i = 0; i < 3; i++) r[i] = (int32_t)(((int64_t)m[i * 3] * v[0] + (int64_t)m[i * 3 + 1] * v[1] + (int64_t)m[i * 3 + 2] * v[2]) >> 14);
+    *x = (int16_t)r[0];
+    *y = (int16_t)r[1];
+    *z = (int16_t)r[2];
+}
+
+/* FUN_1068_dfed: put o at obj + R*(0, 20, 0) with obj's attitude */
+static void eject_place(robj *o, const robj *from)
+{
+    int16_t x = 0, y = 20, z = 0;
+    body_to_world_v(from, &x, &y, &z);
+    o->flags |= OBJ_ACTIVE;
+    o->x = from->x + ((int32_t)x << 8);
+    o->y = from->y + ((int32_t)y << 8);
+    o->z = from->z + ((int32_t)z << 8);
+    o->yaw = from->yaw;
+    o->pitch = from->pitch;
+    o->roll = from->roll;
+}
+
+static int16_t muldiv(int16_t a, int16_t b, int16_t c) { return (int16_t)((int32_t)a * b / c); } /* 2cc5:01b6 */
+
+static void erec_approach(erec *r, int dt) /* FUN_1068_e4dd */
+{
+    int16_t d = (int16_t)(r->target - r->cur);
+    int16_t step = muldiv(r->rate, (int16_t)dt, 0x100);
+    if (!step) step = 1;
+    if ((d < 0 ? -d : d) < step) r->cur = r->target;
+    else if (d >= 0) r->cur = (int16_t)(r->cur + step);
+    else r->cur = (int16_t)(r->cur - step);
+}
+
+static void erec_move(const erec r[3], robj *o, int dt) /* FUN_1068_e534 */
+{
+    o->x += muldiv(r[0].cur, (int16_t)dt, 0x10);
+    o->y += muldiv(r[1].cur, (int16_t)dt, 0x10);
+    o->z += muldiv(r[2].cur, (int16_t)dt, 0x10);
+}
+
+/* FUN_1068_2cb1: turn angle cur toward target by at most step (shortest way) */
+static int16_t angle_approach(int step, int target, int cur)
+{
+    if (step >= 0xb40) return (int16_t)target;
+    int d = target - cur;
+    if (d < 0) d += 0xb40;
+    if (d <= step || 0xb40 - d <= step) return (int16_t)target;
+    return (int16_t)fx_angle_norm(d < 0x5a0 ? cur + step : cur - step);
+}
+
+static void eject(game_t *g) /* shift-C: game_main 1068:071d + eject 1068:e091 */
 {
     if (g->ejected) return;
     g->ejected = 1;
-    /* eject 1068:e091 launches the seat object and makes it the camera subject; the seat and
-     * parachute flight (eject_update 1068:e1b2) is not ported: the camera stays on the aircraft */
-    sfx_play(0x4dc);
+    const robj *pl = g->player;
+    /* eject(player, speed (brain +0x1a, >> 4), 0, fate != 5) */
+    int16_t speed = (int16_t)(g->player_dead ? 0 : (fm_speed(&g->fm) >> 4));
+    g_ej.active = true;
+    g_ej.chute_ok = g_career.fate != 5;
+    g->subject = g->seat;
+    eject_place(g->seat, pl);
+    eject_place(g->canopy, pl);
+    memset(g_ej.seat, 0, sizeof g_ej.seat);
+    g_ej.seat[1].cur = 0xc80;
+    g_ej.seat[2].cur = speed;
+    body_to_world_v(pl, &g_ej.seat[0].cur, &g_ej.seat[1].cur, &g_ej.seat[2].cur);
+    g_ej.seat[0].rate = (int16_t)(abs(g_ej.seat[0].cur) >> 3);
+    g_ej.seat[1].rate = 0x640;
+    g_ej.seat[2].rate = (int16_t)(abs(g_ej.seat[2].cur) >> 3);
+    g_ej.seat[1].target = (int16_t)0xf060;
+    memset(g_ej.canopy, 0, sizeof g_ej.canopy);
+    g_ej.canopy[2].cur = (int16_t)(speed - 0xc80);
+    g_ej.canopy[1].cur = 0x320;
+    body_to_world_v(pl, &g_ej.canopy[0].cur, &g_ej.canopy[1].cur, &g_ej.canopy[2].cur);
+    g_ej.canopy[0].rate = (int16_t)(abs(g_ej.canopy[0].cur) >> 4);
+    g_ej.canopy[1].rate = 0x7d0;
+    g_ej.canopy[2].rate = (int16_t)(abs(g_ej.canopy[2].cur) >> 4);
+    g_ej.canopy[1].target = (int16_t)0xc180;
+    g_ej.phase = 0;
+    g_ej.timer = (uint16_t)(g->clock_sec + 2);
+    g->seat->desc = 0xaa2e;
+    sfx_play(0x4dc); /* sfx_09 */
     g->panel_on = false;
     g->target = 0;
-    g->target_prev = 0; /* DS:011a = the player object */
-    g->cockpit_hud = false;
+    g->target_prev = 1; /* DS:011a = the player object */
+}
+
+static int32_t desc_s32(uint16_t desc, int off) { return (int32_t)exe_u32(exe_dsa((uint16_t)(desc + off))); }
+
+static void eject_update(game_t *g) /* 1068:e1b2 */
+{
+    if (!g_ej.active) return;
+    int dt = g->frame_dt;
+    int rot = (dt * 0x2d0) >> 8;
+    robj *s = g->seat, *c = g->canopy;
+    int16_t pitch_target = 0;
+    bool hide = false;
+    if (g_ej.phase == 0) {
+        if (g_ej.timer <= g->clock_sec && g_ej.chute_ok) g_ej.phase = 1;
+    } else if (g_ej.phase == 1) {
+        if ((s->y >> 16) < 0xf) {
+            if (g_ej.seat[1].cur < 0) {
+                s->pitch = s->roll = 0;
+                g_ej.phase = 2;
+                g_ej.timer = (uint16_t)(g->clock_sec + 1);
+                s->desc = 0xac6c;
+            }
+        } else {
+            pitch_target = 0x780;
+        }
+    } else if (g_ej.phase == 2) {
+        if (g_ej.timer <= g->clock_sec) {
+            g_ej.phase = 3;
+            g_ej.timer = (uint16_t)(g->clock_sec + 1);
+            s->desc = 0xacb6;
+        }
+    } else if (g_ej.phase == 3 && g_ej.timer <= g->clock_sec) {
+        g_ej.phase = 4;
+        g_ej.seat[1].target = (int16_t)0xfce0;
+        g_ej.seat[1].rate = 800;
+        s->desc = 0xad00;
+    }
+    int32_t floor_s = -desc_s32(s->desc, 0x34);
+    if (getenv("SU_EJECT_TRACE")) fprintf(stderr, "eject: t %u ph %d y %d vy %d floor %d\n", g->clock_sec, g_ej.phase, s->y >> 8, g_ej.seat[1].cur, floor_s >> 8);
+    if (s->y > floor_s) {
+        for (int i = 0; i < 3; i++) erec_approach(&g_ej.seat[i], dt);
+        erec_move(g_ej.seat, s, dt);
+        if (g_ej.phase) {
+            s->yaw = (int16_t)fx_angle_norm(s->yaw + (rot >> (g_ej.phase == 1 ? 1 : 2)));
+            s->pitch = angle_approach(rot, pitch_target, s->pitch);
+        }
+        s->roll = angle_approach(rot, 0, s->roll);
+        if (c->flags & OBJ_ACTIVE) {
+            for (int i = 0; i < 3; i++) erec_approach(&g_ej.canopy[i], dt);
+            erec_move(g_ej.canopy, c, dt);
+            c->yaw = (int16_t)fx_angle_norm(c->yaw + 0x28);
+            c->pitch = (int16_t)fx_angle_norm(c->pitch + 0x28);
+            c->roll = (int16_t)fx_angle_norm(c->roll + 0x28);
+            if (c->y < 0) c->flags &= ~OBJ_ACTIVE; /* + spawn_explosion (weapons stage) */
+        }
+    } else {
+        s->y = floor_s;
+        if (g_ej.phase == 4) {
+            if (g->mission_end == 0xffff) g->mission_end = (uint16_t)(g->clock_sec + 4);
+        } else {
+            /* the seat hit the ground before the chute opened: explosion, killed */
+            hide = true;
+            g_career.fate = 5;
+            g->mission_end = 0;
+        }
+    }
+    if (hide) { /* eject_objects_hide 1068:df16 */
+        g_ej.active = false;
+        s->flags &= ~OBJ_ACTIVE;
+        c->flags &= ~OBJ_ACTIVE;
+    }
 }
 
 static void zoom_in(game_t *g) { if (g->zoom < 12) g->zoom++; }  /* 1068:c16f */
@@ -809,6 +979,7 @@ static void game_setup(game_t *g, framebuffer *fb)
     g_career.easy_landings_used = g_career.easy_landings;
     world_build(g);
     g->subject = g->player; /* DS:bab5 */
+    memset(&g_ej, 0, sizeof g_ej);
     collide_init();
 }
 
@@ -897,7 +1068,9 @@ bool game_run(framebuffer *fb)
         }
         if (!headless()) plat_present(fb);
         g->input_suppress = 0;
-        /* projectiles, explosions, smoke, eject, smoke emitters, decoys: weapons stage */
+        /* projectiles, explosions, smoke: weapons stage */
+        eject_update(g);
+        /* smoke emitters, decoys: weapons stage */
         g->frame++;
     }
     /* end: 1068:03a4.. */
