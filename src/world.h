@@ -51,6 +51,7 @@ typedef struct {
     uint16_t heading;
     uint16_t desc;           /* model descriptor (DS offset in the EXE), 0 = none */
     bool target;
+    bool global;             /* dynamic class object (aircraft, helicopters, trucks): world global list */
 } wobj;
 
 typedef struct {
@@ -63,9 +64,9 @@ typedef struct {
 } wscene;
 
 /* Build a scene from a world file (*.w) and optionally a mission (*.S).
- * variant: mission variant (0x84), tier: difficulty tier DS:e667, seed: RNG seed for random
- * locations. */
-int wscene_build(wscene *sc, wfile *world, wfile *mission, int variant, int tier, unsigned seed);
+ * variant: mission variant (0x84), tier: difficulty tier DS:e667, year: campaign year 0..2,
+ * seed: RNG seed for random locations and the 0x85 location population. */
+int wscene_build(wscene *sc, wfile *world, wfile *mission, int variant, int tier, int year, unsigned seed);
 void wscene_free(wscene *sc);
 
 /* EXE object-type table 3b78:0002: kind (0 class, 1 scenery, other = none) and descriptor. */

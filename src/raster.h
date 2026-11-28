@@ -111,7 +111,10 @@ void rs_hline(raster *r, int x0, int x1, int y, uint16_t cw);
 /* gfx_vline 1ec0:05c4 (x, y0, y1, cw) = gfx_line(x, y0, x, y1, cw). */
 void rs_vline(raster *r, int x, int y0, int y1, uint16_t cw);
 
-/* gfx_line 1ec0:1d40 (x0, y0, x1, y1, cw), both end points inclusive. */
+/* gfx_line 1ec0:1d40 (Pascal x0, y0, x1, y1, cw), both end points
+ * inclusive.  Fixed point (1.0 = 0x4000) DDA on the minor axis; x-major
+ * lines use dy' = dy +/- 1 and suppress the row step on the last pixel.
+ * Clipping is iterative (move an end point to the clip edge, restart). */
 void rs_line(raster *r, int x0, int y0, int x1, int y1, uint16_t cw);
 
 /* gfx_put_pixel 1ec0:28ac (x, y, cw). */
@@ -126,7 +129,24 @@ void rs_rect_outline(raster *r, int x, int y, int w, int h, uint16_t cw);
 /* gfx_fill_circle 1ec0:08e0 (cx, cy, radius, cw). */
 void rs_fill_circle(raster *r, int cx, int cy, int radius, uint16_t cw);
 
-/* gfx_fill_polygon 1ec0:14d7 (pts, n, cw): pts = n (x,y) pairs. */
+/* gfx_fill_polygon 1ec0:14d7 (cdecl: int pts[], n, cw): pts = n (x,y) pairs
+ * of integer screen coordinates (no sub-pixel part, nothing is rounded).
+ * Convex only: one span per row, between a "left" and a "right" chain.
+ *   - Not drawn at all if max y <= clip_y0.
+ *   - Rows: from the top vertex row (or exactly clip_y0, found by bisecting
+ *     both chains if the top is above the clip) down to the bottom vertex row
+ *     inclusive, stopping after clip_y1.  Flat tops/bottoms are included.
+ *   - Each edge is a Bresenham-style DDA: q,rem = dx / (dy + sign) when
+ *     |dx| >= |dy| (else dx / dy); err0 = 2rem - dy (dx>=0) or 2rem - dy - 1
+ *     (dx<0); per row x += q (+1 / -1 when err >= 0).  A left edge going left
+ *     and a right edge going right are pre-stepped once on their first row
+ *     when |q| >= 1, so the start row covers the whole run.
+ *   - Span ends are inclusive; each row's span is widened to overlap the
+ *     previous drawn span (left = min(left, prev_right), right =
+ *     max(right, prev_left)), so steep slivers stay connected.
+ *   - x is clipped per span; y is clipped by the rasteriser itself; any
+ *     16-bit coordinates are accepted (no pre-clipping needed).
+ *   - The edge state persists in *r between calls, as in the original. */
 void rs_fill_polygon(raster *r, const int *pts, int n, uint16_t cw);
 
 /* gfx_fill_rows mode 4 = 1ec0:0c08 (y, h, colour): solid rows, no pattern. */

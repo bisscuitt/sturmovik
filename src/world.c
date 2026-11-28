@@ -197,13 +197,37 @@ static int rnd(int n) /* random 1ec0:8f5e: 0..n-1 by rejection */
     return (int)v;
 }
 
+/* class record (DS): +0 descriptor, +0x12 category, +0x16 flags. world_create_object 1068:4234
+ * puts class+0x16&4 objects with category < 4 on the world's global list. */
+static bool class_global(uint16_t cls)
+{
+    return (exe_u8(exe_dsa(cls) + 0x16) & 4) && exe_u8(exe_dsa(cls) + 0x12) < 4;
+}
+
+static void push(wscene *sc, wobj o)
+{
+    if (sc->n == sc->cap) sc->o = realloc(sc->o, (size_t)(sc->cap = sc->cap ? sc->cap * 2 : 256) * sizeof *sc->o);
+    sc->o[sc->n++] = o;
+}
+
 static void add(wscene *sc, uint8_t type, int32_t x, int32_t y, int32_t z, uint16_t h, bool target)
 {
     int kind;
     uint16_t d = wtype_descriptor(type, &kind);
     if (!d) return;
-    if (sc->n == sc->cap) sc->o = realloc(sc->o, (sc->cap = sc->cap ? sc->cap * 2 : 256) * sizeof *sc->o);
-    sc->o[sc->n++] = (wobj){type, x, y, z, h, d, target};
+    bool g = false;
+    if (kind == 0) g = class_global(exe_u16(exe_lin(0x3b78, 2) + 3u * type + 1));
+    push(sc, (wobj){type, x, y, z, h, d, target, g});
+}
+
+/* 1068:8ec1: one populated object of class `cls` at (x, z) */
+static void add_class(wscene *sc, uint16_t cls, int32_t x, int32_t z, int year)
+{
+    uint16_t d = exe_u16(exe_dsa(cls));
+    if (!d) return;
+    uint16_t yaw = exe_u16(exe_dsa(0x0ea0) + 2u * (unsigned)(year & 3));
+    if (!(exe_u8(exe_dsa(cls) + 0x16) & 2)) yaw = (uint16_t)((yaw + 0x5a0) % 2880);
+    push(sc, (wobj){0xff, x, 0, z, yaw, d, false, class_global(cls)});
 }
 
 static bool pick_location(wfile *w, int type, int32_t *x, int32_t *z)
@@ -254,7 +278,42 @@ static void place_file(wscene *sc, wfile *f, wfile *locs, int variant, int tier)
     }
 }
 
-int wscene_build(wscene *sc, wfile *world, wfile *mission, int variant, int tier, unsigned seed)
+/* 0x85 populate_locations 1068:904b: random objects at every location the mission did not use */
+static void populate(wscene *sc, wfile *w, int tier, int year)
+{
+    for (int i = 0; i < w->nloc; i++) {
+        wloc *l = &w->loc[i];
+        if (l->used || rnd(10) < 1) continue;
+        l->used = true;
+        uint32_t tp = exe_dsa((uint16_t)(0x1024 + 4 * l->type));
+        uint16_t off = exe_u16(tp), seg = exe_u16(tp + 2);
+        if (!off && !seg) continue;
+        uint32_t e = (uint32_t)seg * 16u + off;
+        int r = rnd(100), acc = 0;
+        for (;; e += 4) {
+            acc += exe_u8(e + (unsigned)(tier >> 1));
+            if (acc > r) break;
+            if (acc >= 100 && !exe_u8(e + 3)) break;
+        }
+        int type = exe_u8(e + 3);
+        uint16_t grp = 0;
+        if (type >= 0x44 && type <= 0x49) grp = exe_u16(exe_dsa((uint16_t)(0xf86 + 2 * type)));
+        else if (type >= 0x52 && type <= 0x56) grp = exe_u16(exe_dsa((uint16_t)(0xf6a + 2 * type)));
+        if (grp) { /* 8fa5: group members spread by random(200) - 100 */
+            for (uint32_t m = exe_dsa(grp); exe_u16(m); m += 6) {
+                int32_t dx = rnd(200) + exe_s16(m + 2) - 100;
+                int32_t dz = rnd(200) + exe_s16(m + 4) - 100;
+                add_class(sc, exe_u16(m), l->x + dx, l->z + dz, year);
+            }
+            continue;
+        }
+        uint32_t a = exe_lin(0x3b78, 2) + 3u * (unsigned)type;
+        if (exe_u8(a) == 0 && exe_u16(a + 1) < 0xfff0) add_class(sc, exe_u16(a + 1), l->x, l->z, year);
+        else add(sc, (uint8_t)type, l->x, 0, l->z, 0, false);
+    }
+}
+
+int wscene_build(wscene *sc, wfile *world, wfile *mission, int variant, int tier, int year, unsigned seed)
 {
     memset(sc, 0, sizeof *sc);
     g_seed = (uint16_t)(seed ? seed : 1);
@@ -263,7 +322,7 @@ int wscene_build(wscene *sc, wfile *world, wfile *mission, int variant, int tier
         place_file(sc, world, world, variant, tier);
     }
     if (mission) place_file(sc, mission, world, variant, tier);
-    /* TODO: 0x85 populate (random objects at unused locations, table DS:1024) */
+    if (world && ((mission && mission->populate) || world->populate)) populate(sc, world, tier, year);
     return 0;
 }
 

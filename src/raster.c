@@ -540,13 +540,18 @@ void rs_line(raster *r, int x0, int y0, int x1, int y1, uint16_t cw)
     const i16 X0 = r->clip_x0, X1 = r->clip_x1, Y0 = r->clip_y0, Y1 = r->clip_y1;
 
     for (int guard = 0; guard < 256; guard++) {    /* restart label 1d86 */
+        /* major-axis test; on 16-bit overflow the original computes the
+         * halved differences but leaves DX = y1>>1 (asm quirk, kept) */
         i16 ax, dx;
         if (sub_ovf(si, bx, &ax)) {
             ax = w16(sar1(di) - sar1(cx));
             dx = sar1(cx);
         } else {
             dx = ax;
-            if (sub_ovf(di, cx, &ax)) ax = w16(sar1(di) - sar1(cx));
+            if (sub_ovf(di, cx, &ax)) {
+                ax = w16(sar1(di) - sar1(cx));
+                dx = sar1(cx);
+            }
         }
         ax = abs16(ax);
         dx = abs16(dx);

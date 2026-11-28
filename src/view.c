@@ -2,7 +2,7 @@
  * 1068:7e8e and render it through the original camera modes (game_main 1068:0c63..11d4).
  *
  *   sturmovik --view [--data DIR] [--year 1991] [--mission recon.s] [--variant N] [--seed N]
- *                    [--tod 0..4] [--detail 0..2] [--cam cockpit|panel|chase|side|front|reverse|over|free]
+ *                    [--tod 0..4] [--detail 0..2] [--alt 1000] [--cam cockpit|panel|chase|side|front|reverse|over|free]
  *                    [--pos X,Y,Z] [--hpr YAW,PITCH,ROLL] [--zoom N] [--start X,Z,HEADING]
  *                    [--shot OUT.ppm] [--headless]
  *
@@ -20,6 +20,7 @@
 #include "exe.h"
 #include "fixmath.h"
 #include "model.h"
+#include "pic.h"
 #include "platform.h"
 #include "render.h"
 #include "world.h"
@@ -37,6 +38,7 @@ typedef struct {
     int mode;
     bool panel;
     int zoom;              /* DS:cd9c */
+    int32_t over_alt;      /* DS:b268, F9 camera altitude (units) */
     rcamera free;
 } viewer;
 
@@ -88,7 +90,7 @@ static void make_camera(viewer *v, rcamera *c)
     }
     case CAM_OVER: {
         c->x = S->x; c->z = S->z;
-        c->y = S->y + 0x6400 > (1000 << 8) ? S->y + 0x6400 : (1000 << 8);
+        c->y = S->y + 0x6400 > (v->over_alt << 8) ? S->y + 0x6400 : (v->over_alt << 8);
         c->yaw = S->yaw; c->pitch = 0x870;
         break;
     }
@@ -106,23 +108,12 @@ static bool parse3(const char *s, int32_t *a, int32_t *b, int32_t *c)
     return true;
 }
 
-/* class record of an object type (kind 0): +0x12 category, +0x16 flags */
-static bool type_is_global(uint8_t type)
-{
-    uint32_t a = exe_lin(0x3b78, 2) + 3u * type;
-    if (exe_u8(a) != 0) return false;
-    uint16_t p = exe_u16(a + 1);
-    if (p >= 0xfff0) return false;
-    uint32_t cls = exe_dsa(p);
-    return (exe_u8(cls + 0x16) & 4) && exe_u8(cls + 0x12) < 4;
-}
-
 int view_main(int argc, char **argv)
 {
     const char *data = "su25", *mission = NULL, *shot = NULL, *cam = "cockpit";
-    int year = 1991, variant = 0, tod = 0, zoom = 7, detail = 2;
+    int over_alt = 1000, year = 1991, variant = 0, tod = 0, zoom = 7, detail = 2;
     unsigned seed = 1;
-    bool headless = false, have_pos = false, have_hpr = false, have_start = false;
+    bool headless = false, overlay = false, noplayer = false, have_pos = false, have_hpr = false, have_start = false;
     int32_t pos[3] = {0}, hpr[3] = {0}, start[3] = {0};
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *n = i + 1 < argc ? argv[i + 1] : NULL;
@@ -133,6 +124,7 @@ int view_main(int argc, char **argv)
         else if (!strcmp(a, "--variant") && n) variant = atoi(argv[++i]);
         else if (!strcmp(a, "--seed") && n) seed = (unsigned)atoi(argv[++i]);
         else if (!strcmp(a, "--tod") && n) tod = atoi(argv[++i]) % 5;
+        else if (!strcmp(a, "--alt") && n) over_alt = atoi(argv[++i]);
         else if (!strcmp(a, "--detail") && n) detail = atoi(argv[++i]);
         else if (!strcmp(a, "--cam") && n) cam = argv[++i];
         else if (!strcmp(a, "--zoom") && n) zoom = atoi(argv[++i]);
@@ -141,10 +133,12 @@ int view_main(int argc, char **argv)
         else if (!strcmp(a, "--start") && n) have_start = parse3(argv[++i], &start[0], &start[1], &start[2]);
         else if (!strcmp(a, "--shot") && n) shot = argv[++i];
         else if (!strcmp(a, "--headless")) headless = true;
+        else if (!strcmp(a, "--cockpit")) overlay = true;
+        else if (!strcmp(a, "--noplayer")) noplayer = true;
         else {
             fprintf(stderr, "usage: sturmovik --view [--data DIR] [--year 1991] [--mission recon.s] [--variant N] [--seed N]\n"
-                            "        [--tod 0..4] [--detail 0..2] [--cam cockpit|panel|chase|side|side2|front|reverse|over|free] [--zoom 7]\n"
-                            "        [--start X,Z,HEADING] [--pos X,Y,Z] [--hpr YAW,PITCH,ROLL] [--shot OUT.ppm] [--headless]\n");
+                            "        [--tod 0..4] [--detail 0..2] [--alt 1000] [--cam cockpit|panel|chase|side|side2|front|reverse|over|free] [--zoom 7]\n"
+                            "        [--start X,Z,HEADING] [--pos X,Y,Z] [--hpr YAW,PITCH,ROLL] [--shot OUT.ppm] [--headless] [--cockpit] [--noplayer]\n");
             return 2;
         }
     }
@@ -164,7 +158,7 @@ int view_main(int argc, char **argv)
     if (wfile_load(wname, &wf) != 0) return 1;
     bool have_m = mission && wfile_load(mission, &mf) == 0;
     wscene sc;
-    wscene_build(&sc, &wf, have_m ? &mf : NULL, variant, 0, seed);
+    wscene_build(&sc, &wf, have_m ? &mf : NULL, variant, 0, year - 1991, seed);
 
     render_set_detail(detail);
     rworld w;
@@ -173,6 +167,7 @@ int view_main(int argc, char **argv)
     w.ground = k_ground[tod];
     viewer v = {0};
     v.zoom = zoom;
+    v.over_alt = over_alt;
     v.panel = true;
     /* player start: mission start position, z -= 1500 units (1068:8a23) */
     int32_t px = sc.start[0] << 8, pz = (sc.start[2] << 8) - 0x5dc00;
@@ -185,7 +180,7 @@ int view_main(int argc, char **argv)
     for (int i = 0; i < sc.n; i++) {
         wobj *o = &sc.o[i];
         int32_t y = (o->y << 8) + exe_u16(exe_dsa(o->desc) + 0x28);
-        rworld_add(&w, o->desc, o->x << 8, y, o->z << 8, o->heading, type_is_global(o->type));
+        rworld_add(&w, o->desc, o->x << 8, y, o->z << 8, o->heading, o->global);
     }
     if (tod == 1 || tod == 2) v.stars = rworld_add(&w, model_desc_by_name("stars"), 0, 0, 0, 0, true);
     rworld_build(&w);
@@ -212,18 +207,25 @@ int view_main(int argc, char **argv)
     fprintf(stderr, "world %s%s%s: %d objects, player at %d,%d heading %d\n", wname, have_m ? " + " : "",
             have_m ? mission : "", w.npool, px >> 8, pz >> 8, heading);
 
+    /* --cockpit: composite CP_FRG2.PIC over the 3D view (its window colour is transparent);
+     * an approximation of the *.msk cockpit blit, for comparisons with the original */
+    picture cp = {0};
+    int cp_key = -1;
+    if (overlay && pic_load("CP_FRG2.PIC", &cp) == 0) cp_key = cp.px[40 * cp.w + 160];
+
     if (plat_init("Sturmovik view", 3, headless || shot) != 0) return 1;
     bool quit = false;
     while (!quit) {
         rcamera c;
         make_camera(&v, &c);
-        bool hide = v.mode == CAM_COCKPIT;
+        bool hide = v.mode == CAM_COCKPIT || noplayer;
         if (hide) v.player->flags &= ~OBJ_ACTIVE;
         if (v.stars) { v.stars->x = c.x; v.stars->y = c.y; v.stars->z = c.z; }
         memset(g_fb.pixels, 0, sizeof g_fb.pixels);
         rstats st;
         render_view(&g_fb, &w, &c, &st);
         v.player->flags |= OBJ_ACTIVE;
+        if (cp_key >= 0 && v.mode == CAM_COCKPIT && v.panel) pic_blit(&cp, g_fb.pixels, SCREEN_W, SCREEN_H, 0, 0, cp_key);
         if (shot) {
             plat_screenshot(&g_fb, shot);
             fprintf(stderr, "cam %d,%d,%d hpr %d,%d,%d zoom %d: %d objects, %d faces\n", c.x >> 8, c.y >> 8, c.z >> 8,
@@ -246,7 +248,10 @@ int view_main(int argc, char **argv)
         case SDLK_F2: v.mode = CAM_REVERSE; break;
         case SDLK_F4: v.mode = v.mode == CAM_SIDE ? CAM_SIDE2 : CAM_SIDE; break;
         case SDLK_F5: v.mode = v.mode == CAM_CHASE ? CAM_FRONT : CAM_CHASE; break;
-        case SDLK_F9: v.mode = CAM_OVER; break;
+        case SDLK_F9: /* 1068:0812 */
+            if (v.mode == CAM_OVER) v.over_alt += v.over_alt < 1000 ? 250 : v.over_alt < 10000 ? 1000 : v.over_alt < 50000 ? 2500 : 5000;
+            v.mode = CAM_OVER;
+            break;
         case SDLK_BACKSPACE: v.panel = !v.panel; break;
         case '+': case '=': if (v.zoom < 12) v.zoom++; f->zoom = v.zoom; break;
         case '-': if (v.zoom > 6) v.zoom--; f->zoom = v.zoom; break;
@@ -264,6 +269,7 @@ int view_main(int argc, char **argv)
         plat_delay(16);
     }
     plat_shutdown();
+    if (cp.px) pic_free(&cp);
     rworld_free(&w);
     wscene_free(&sc);
     if (have_m) wfile_free(&mf);

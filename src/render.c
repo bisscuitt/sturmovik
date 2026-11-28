@@ -2,6 +2,7 @@
  * Per-object drawing is in render_obj.c. Addresses refer to seg 1ec0 unless noted. */
 #include "render_int.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -595,7 +596,14 @@ void render_view(framebuffer *fb, rworld *w, const rcamera *cam, rstats *st)
     rhorizon(w->sky, w->ground);
 
     int n = 0;
-    for (drec *r = g_head; r; r = r->next, n++) rdraw_object(r);
+    bool dbg = getenv("RDEBUG") != NULL;
+    for (drec *r = g_head; r; r = r->next, n++) {
+        if (dbg)
+            fprintf(stderr, "obj %-8s rel %7d %6d %7d yaw %4d lod %d view %6d %6d %6d n%2d clip %x\n", r->mdl->name,
+                    (r->obj->x - cam->x) >> 8, (r->obj->y - cam->y) >> 8, (r->obj->z - cam->z) >> 8, r->obj->yaw,
+                    r->model == &r->mdl->sub[1], r->vx, r->vy, r->vz, r->n, r->clip);
+        rdraw_object(r);
+    }
     if (st) {
         st->objects_drawn = n;
         st->faces_drawn = g_r.faces;
