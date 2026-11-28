@@ -26,8 +26,8 @@ All values are little endian.
 ## PNT file
 
 ```
-u16 flags            // h0: 0 normally; 0x0008 on flat ground objects (CITY HILL3 OILBASE
-                     //     POOL SPHERES SQUARE1 TOWN); 0x0800 on RIVER/ROAD.  Meaning unknown.
+u16 flags            // h0: byte k & 8 = compile sub-model k with 32-bit accumulation (model_compile):
+                     //     0x0008 on CITY HILL3 OILBASE POOL SPHERES SQUARE1 TOWN, 0x0800 on RIVER/ROAD
 u16 verts0  = 0x12   // h1: sub-model 0 vertex table
 u16 verts1           // h2: sub-model 1 vertex table (0 if there is only one sub-model)
 u16 links0           // h3: sub-model 0 link table
@@ -51,7 +51,7 @@ Each table runs to the next non-zero offset, or to EOF.
 
 **Sub-models.** When there are two, sub-model 0 is the low-detail version (for example A10: 35 v/17 f
 against 77 v/62 f). This fits a distance LOD. It is not always fewer polygons: HANGAR has 9 f/8 f and
-TREE2 has 2 f/14 f, so the pair might also be a variant or animation frame. **Unverified.**
+TREE2 has 2 f/14 f, so the pair might also be a variant or animation frame. **Confirmed by `cull_object` 6b0f:** sub-model 0 = descriptor +0x12, drawn beyond the near-LOD distance (+0x10); sub-model 1 = +0x14, drawn when close.
 
 **Units and axes:** y is up. +z is forward: the A-10 nose is at z = +114, and the Su-25 fin is at
 +y. **PNT units are not world units.** Each model's EXE descriptor has a scale exponent at +12 (see
@@ -112,7 +112,8 @@ u8  pat      fill pattern: 0xFF solid, 0x5A / 0xA5 = 50 % dither (shadows, rotor
   1 line:    u8 i0, u8 i1                   (antennas, rotor shafts, parachute cords, roads)
   2 point:   u8 i                           (STARS)
   3 sphere:  u16 radius, u8 i               (SMOKE, SPHERES, KNEEL head, CHAFF r=0)
-  4 disc:    u16 radius, u8 i; col is a 256-colour index (EXPLOSIO r=104 col 0x27)
+  4 callback: +3..+6 far function pointer (off:seg, so "col" and "pat" are not colours), u8 i
+             (EXPLOSIO -> 1068:3c27, RUNWAY LOD1 -> 38bf:059d)
 ```
 
 Flags:
@@ -162,8 +163,7 @@ instead. F117 f17, HOKUM f94 and SU25 sub-model 0 f17 are also unreferenced. SPH
   exact screen alignment is unknown.
 * **Rotors** (APACHE, BLACK, HOKUM, KA27) are fans of 12 dithered triangles around the hub,
   drawn all at once as a translucent disc. The game may rotate or animate them. Not checked.
-* **RUNWAY** sub-model 1 ends with a type-4 disc of radius 10431 and col 0x9D at vertex 8. Its purpose is
-  unknown (a ground or lighting area? a collision radius?). The preview skips it.
+* **RUNWAY** sub-model 1 ends with a type-4 record: a far callback to 38bf:059d at vertex 8 (the "radius" 10431 = 0x28bf is the segment). That routine is an empty stub (`push bp; pop bp; retf`), so nothing is drawn.
 * **Sphere and disc semantics** (screen-space circle versus ball, what `pat` means on SMOKE: 0x28/0x14/0x41)
   are unverified.
 * **Not decoded:** header bytes H+2..9 and H+12, descriptor fields +0..+17, the per-sub-model

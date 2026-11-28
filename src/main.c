@@ -11,6 +11,7 @@
 #include "platform.h"
 #include "rng.h"
 #include "screens.h"
+#include "view.h"
 
 static framebuffer g_fb;
 
@@ -24,7 +25,8 @@ static void usage(void)
             "           to --shot. Tokens: a char, \"text\", Enter Esc BS Up Down Left Right PgUp PgDn\n"
             "           Home End KpMinus KpPlus Comma, *N = repeat previous N times\n"
             "  --picks  results for the game's RNG calls, in call order (reproduce a capture)\n"
-            "  --cfg    su25.cfg to load/save (default $XDG_CONFIG_HOME/sturmovik/su25.cfg)\n");
+            "  --cfg    su25.cfg to load/save (default $XDG_CONFIG_HOME/sturmovik/su25.cfg)\n"
+            "       sturmovik --view [--help]   3D world viewer (see view.c)\n");
 }
 
 int main(int argc, char **argv)
@@ -34,6 +36,8 @@ int main(int argc, char **argv)
     int mission = -1, variant = -1;
     unsigned seed = 1;
     bool headless = false;
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--view")) return view_main(argc, argv);
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
         else if (!strcmp(argv[i], "--headless")) headless = true;

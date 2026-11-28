@@ -6,12 +6,13 @@
 #   tools/dosbox-headless.sh shot <out.png>     screenshot of the DOSBox window
 #   tools/dosbox-headless.sh stop
 # Env: SU25_EXE=path  boot a different (e.g. unpacked+patched) exe; SU25_CYCLES; SU25_DISPLAY;
-#      SU25_RUNDIR  private state dir (default build/dosbox) so parallel users don't clash
+#      SU25_ROOT  repo with su25/ data (default this repo)
+#      SU25_RUNDIR  private state dir (default $ROOT/build/dosbox) so parallel users don't clash
 #      SU25_CFG=path  put this su25.cfg next to the game before booting
 # Never touches the real display or audio: DISPLAY is a private Xvfb, SDL audio is the
 # dummy driver and every emulated sound device is disabled.
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="${SU25_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 RUN="${SU25_RUNDIR:-$ROOT/build/dosbox}"
 DISP="${SU25_DISPLAY:-:97}"
 C="$RUN/c"
