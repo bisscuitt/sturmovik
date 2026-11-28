@@ -18,6 +18,9 @@ static struct {
 static bool g_off;                 /* F11 */
 static bool g_valid;               /* a modern frame to composite */
 static uint8_t g_snap[SCREEN_W * SCREEN_H];
+/* pixels the cockpit frame covers this frame (modern_cover_*): always 2D, even where the art has
+ * the colour of the 3D under it (the frame == snapshot test alone let the 3D through there) */
+static uint8_t g_cover[SCREEN_W * SCREEN_H];
 static int g_vp[4];                /* the frame's 3D viewport (original pixels) */
 static rworld *g_world;
 static uint8_t *g_hd, *g_out;      /* hi-res 3D, composite */
@@ -201,6 +204,12 @@ static bool render_hd(double alpha)
 void modern_frame_begin(void)
 {
     if (modern_on()) g_render_snapshot = g_snap;
+    memset(g_cover, 0, sizeof g_cover);
+}
+
+void modern_cover(int x, int y)
+{
+    if (x >= 0 && x < SCREEN_W && y >= 0 && y < SCREEN_H) g_cover[y * SCREEN_W + x] = 1;
 }
 
 void modern_cut(void) { rhd_cut(); }
@@ -263,7 +272,7 @@ static int compose(const framebuffer *fb, int dx, int dy)
             int lx = x - ox;
             if (lx >= 0 && lx < SCREEN_W) {
                 int i = y * SCREEN_W + lx;
-                hd[x] = rowv && lx >= vx && lx < vx + vw && F[i] == S[i];
+                hd[x] = rowv && lx >= vx && lx < vx + vw && F[i] == S[i] && !g_cover[i];
                 col[x] = F[i];
             } else {
                 hd[x] = rowv && full && y < top[lx >= SCREEN_W];

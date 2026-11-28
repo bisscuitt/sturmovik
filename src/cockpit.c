@@ -2,6 +2,7 @@
  * path (video class 4, DS:dcf3 bit 1 clear = no hardware page flip). See cockpit.h for the page
  * model. DS addresses are true DGROUP offsets (Ghidra's _41db_ labels are 0x40 lower). */
 #include "cockpit.h"
+#include "modern.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -267,6 +268,9 @@ static void cockpit_blit_overlay(void) /* d790 (DS:2ef4|2ef6 = 0: no EGA latch p
     reset_clip();
     for (int i = 15; i >= 0; i--) {
         piece *p = &s_piece[i];
+        for (int j = 0; j < p->h && j < p->save.h; j++) /* modern display: these pixels are 2D */
+            for (int k = 0; k < p->w && k < p->save.w; k++)
+                if (!(p->flags & 1) || (p->mask && p->mask[j * p->save.w + k])) modern_cover(p->x + k, p->y + j);
         if (p->flags & 1) blit_masked(&p->save, s_page, p->x, p->y, p->w, p->h, p->mask);
         else bmp_to_screen(&p->save, 0, 0, s_page, p->x, p->y, p->w, p->h);
     }
