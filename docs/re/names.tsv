@@ -387,8 +387,8 @@
 1ec0:95c4	maybe_edge_intersect_d	
 1ec0:976c	vertex_cache_reset	mark projected vertices invalid (0x7ffe)
 1ec0:97dd	model_reset_poly_flags	
-1ec0:97f7	model_cache_store	save projected 2D vertices for image cache
-1ec0:987c	model_draw_cached	redraw from cached projected vertices
+1ec0:97f7	image_record	image cache: camera angles, zoom, desc, model, frame, shift and the vertices' screen offsets from the projected centre DS:0d14
+1ec0:987c	image_replay	move the cached vertices with the projected centre, dispatch the recorded faces
 1ec0:98f7	draw_bsp	BSP traversal, poly dispatch DS:07ae by type&7
 1ec0:9958	maybe_cell_bounds_test	
 1ec0:99de	maybe_frustum_world_bounds	
@@ -404,7 +404,7 @@
 1ec0:af51	matrix_mul_vec	far wrapper
 1ec0:af61	matrix_mul_vec_near	
 1ec0:aff7	camera_matrices	view matrix + inverse from 3 angles
-1ec0:b174	maybe_rotate_vector_angles	
+1ec0:b174	look_rotate_angles	camera angles composed with the look offsets DS:d967/d96d: (0,0,1000)/(1000,0,0) through M(look) then M(camera), back via atan2_angle (src/render.c render_look_angles)
 1ec0:b2f0	update_look_marker	screen pos of look direction DS:e6e1/e6e3
 1ec0:b37e	maybe_clip_poly_plane_x	Sutherland-Hodgman pass
 1ec0:b498	maybe_clip_poly_plane_x2	
@@ -531,8 +531,8 @@
 2ea2:01e4	maybe_format_target_range	"%d FT" or "x.y MI" + clock bearing string
 2ea2:032e	print_message	sprintf + console print (2cc5:0592)
 2ea2:037a	maybe_lookup_table_1efc	scans word-pair table DS:1efc (result unused)
-2ea2:03aa	maybe_reset_rate_history	clears 32-byte history DS:b6c0, DS:d965=0
-2ea2:03cf	maybe_update_rate_history	shifts history every 8 ticks, computes rate into DS:d965 via 1068:2c9e
+2ea2:03aa	roll_history_reset	clears the 16 roll samples DS:b6c0, DS:d965 = 0, next sample time DS:b6e2 = clock (set_view_mode)
+2ea2:03cf	roll_history_update	chase view roll: every 8 ticks shift in the subject's roll; DS:d965 approaches the oldest sample by 240/256 per tick (1068:2c9e)
 2ea2:0458	format_number	2cc5:02c8(' ',-1,...)
 2ea2:0472	load_palette	load "palette.2" from archive and set it (2cc5:0205)
 2ea2:04a0	open_main_archive	open SU25.0 (disk "DISK ONE"); relabels DISK TWO/THREE if 3.5" set (DS:33a6); fatal if missing
@@ -756,8 +756,8 @@
 3857:056e	config_save	write su25.cfg
 38bf:000a	maybe_models_load_all	far table 3bed:0000, 1ec0:4cfb per entry
 38bf:0065	maybe_models_release_all	
-38bf:00a9	maybe_blink_lights_select	
-38bf:016e	maybe_blink_lights_update	
+38bf:00a9	blink_lights_select	MAN light faces DS:830c..8349 type 8/0 by clock/64 (src/render.c)
+38bf:016e	animate_models	per frame: lights, rotor nodes (DS:34b5 0..2, 34b4 0..1: 1 empty / 3 list), radar angle DS:92f2 += 0x78 at HIGH (render_animate)
 38bf:036d	maybe_effect_spawn	pool DS:ba50..ba68 stride 6, oldest reused
 38bf:0465	maybe_effect_free	
 3926:0006	mouse_init	int33 reset, range 0..0xdd, mickey ratio by mode (m/m2), install handler, centre
@@ -1314,3 +1314,15 @@ DS:b69e	g_ac_shadow_pool	5 x {shadow object, owner object} (near pointers)
 DS:b6b2	g_ac_shadow_detail	detail level of the last release (0xff at start)
 DS:1d8c	g_ac_shadow_sec	clock_sec of the last scan
 DS:1d8e	g_ac_shadow_models	{model, shadow model} pairs, last {0, su25sh 0xa4a2}
+38bf:0270	kc135_predraw	KC135 pre-draw hook: nodes 7cf4/7a30/7cb3/7ca8 = 3 for class 0x1b50, else 1
+38bf:02a6	brdm_predraw	BRDM pre-draw hook: nodes 4cd8/4b4e = 3 for class 0x19ce, else 1
+38bf:02d8	hokum_predraw	HOKUM pre-draw hook: near model 6672 -> 38bf:0647(node 6b87)
+38bf:02f2	su25_predraw	Su-25 near model a007: gear node a487 = 3 for the player with FM +0x1a6
+38bf:0647	low_part_node	node = 3 if the object is below 100 units and obj+0x24 != 7, else 1
+38bf:047e	stars_enable	STARS (DS:346e) active flag
+38bf:049d	stars_follow_camera	STARS position = camera
+38bf:04d0	spheres_setup	SPHERES (DS:346a) cull distance (desc 9a8a = 9) and 1024-unit grid DS:ba48/ba4c
+38bf:0516	spheres_follow_camera	SPHERES position = camera snapped to the grid (y 0)
+38bf:057e	spheres_enable	SPHERES active flag
+1068:ad2a	spheres_by_detail	38bf:057e(detail >= 1), from apply_time_of_day
+1ec0:4142	alloc_render_context	(view, world, cache flag, stride, cache size, images, image age, angle tolerance)
