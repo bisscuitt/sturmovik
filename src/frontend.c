@@ -13,6 +13,8 @@
 #include "mission.h"
 #include "rng.h"
 #include "text.h"
+#include "title.h"
+#include "screens.h"
 
 char g_mission_file[16];
 int g_mission_variant;
@@ -883,18 +885,43 @@ bool weapons_loadout_screen(void)
 
 /* ---------------- the front-end chain (game_main 1068:0006, front half) ---------------- */
 
+bool g_fe_title = false;   /* DS:00d8 */
+bool g_fe_protect = false; /* DS:00d9 */
+
 int frontend_run(void)
 {
     /* 1068:016a..01ce. Flags DS:00d8..00dc (title, protection, force roster, force Pravda,
-     * mission select) are 1,1,0,0,1 at start. Title (2c44) and copy protection are not chained
-     * here (the latter is --screen protect). */
-    enum { ROSTER, PRAVDA, MISSIONS, BRIEFING } st = ROSTER;
-    bool force_roster = false, force_pravda = false;
+     * mission select) are 1,1,0,0,1 at start; here the title and the copy protection are
+     * options (g_fe_title, g_fe_protect: --no-intro, --protect). The title (2c44) is shown at
+     * start and again after Esc in the roster (1068:0171, whatever DS:00d8 says); a failed
+     * protection check ends the program (three misses: fatal_exit); once passed, DS:00d9 = 0. */
+    enum { TITLE, ROSTER, PRAVDA, MISSIONS, BRIEFING } st = TITLE;
+    bool force_roster = false, force_pravda = false, show_title = g_fe_title;
     for (;;) {
         switch (st) {
+        case TITLE:
+            if (show_title) {
+                if (!title_sequence(g_fe_fb)) return 1; /* "exit to DOS" */
+                gfx_bind(g_fe_fb);
+                ui_screen_reset();
+            }
+            if (g_fe_protect) { /* copy_protection_quiz 2f5e:2574 */
+                if (!screen_protect(g_fe_fb, 0, input_interactive(), NULL))
+                    return 1; /* three misses: fatal_exit (2f5e:26fb) */
+                g_fe_protect = false;
+                gfx_bind(g_fe_fb);
+                ui_screen_reset();
+            }
+            st = ROSTER;
+            break;
         case ROSTER:
             if (!g_career.p.active || force_roster) {
-                if (!roster_screen()) return 1; /* Esc: back to the title */
+                if (!roster_screen()) { /* Esc: back to the title (1068:01a5 -> 0171) */
+                    if (!g_fe_title) return 1; /* without the title: quit */
+                    show_title = true;
+                    st = TITLE;
+                    break;
+                }
             }
             force_roster = false;
             st = PRAVDA;

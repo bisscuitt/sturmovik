@@ -13,6 +13,7 @@
 #include "platform.h"
 #include "rng.h"
 #include "screens.h"
+#include "title.h"
 #include "view.h"
 
 int missiontool_main(int argc, char **argv); /* missiontool.c */
@@ -25,7 +26,13 @@ static void usage(void)
 {
     fprintf(stderr,
             "usage: sturmovik [--data DIR] [--headless] [--shot OUT.ppm] [--pic NAME.PIC] [--seed N]\n"
-            "                 [--screen protect|roster|pravda|missions|briefing|map|weapons|frontend|debrief]\n"
+            "                 [--screen title|protect|roster|pravda|missions|briefing|map|weapons|frontend|debrief]\n"
+            "                 [--no-intro | --intro] [--protect]\n"
+            "  --no-intro  skip the title sequence (shown by default when playing; any key skips it too)\n"
+            "  --intro     show it in headless runs too (one scripted key skips it)\n"
+            "  --protect   ask the manual's copy-protection word after the title (off by default)\n"
+            "  --screen title [--title-at TICKS --shot OUT] headless: the title frame at clock TICKS\n"
+            "           (256 Hz; --ticks N per frame, default 6)\n"
             "                 [--keys K1,K2,...] [--picks N,N,...] [--cfg FILE] [--mission N] [--variant N] [--place NAME]\n"
             "  --keys   scripted key presses (headless); the frame shown when they run out is saved\n"
             "           to --shot. Tokens: a char, \"text\", Enter Esc BS Up Down Left Right PgUp PgDn\n"
@@ -57,6 +64,7 @@ int main(int argc, char **argv)
     int mission = -1, variant = -1;
     unsigned seed = 1;
     bool headless = false;
+    int intro = -1, protect = 0;
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--view") || !strcmp(argv[i], "--fly") || !strcmp(argv[i], "--fly-script")) return view_main(argc, argv);
     for (int i = 1; i < argc; i++)
@@ -81,6 +89,10 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--fate") && i + 1 < argc) fate = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--raw-score") && i + 1 < argc) raw = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--debrief-picks") && i + 1 < argc) dpicks = argv[++i];
+        else if (!strcmp(argv[i], "--no-intro")) intro = 0;
+        else if (!strcmp(argv[i], "--intro")) intro = 1;
+        else if (!strcmp(argv[i], "--protect")) protect = 1;
+        else if (!strcmp(argv[i], "--title-at") && i + 1 < argc) g_title_opts.shot_at = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--flight") && i + 1 < argc) g_game_opts.script = argv[++i];
         else if (!strcmp(argv[i], "--ticks") && i + 1 < argc) g_game_opts.ticks = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--min-ticks") && i + 1 < argc) g_game_opts.min_ticks = atoi(argv[++i]);
@@ -115,9 +127,17 @@ int main(int argc, char **argv)
             career_set_paths(cfg, data);
             input_init(&g_fb, interactive, keys, shot);
             if (!frontend_init(&g_fb)) return 1;
+            /* the title (DS:00d8) is on when playing, off in headless/scripted runs unless --intro;
+             * the copy protection (DS:00d9) only with --protect */
+            g_fe_title = intro < 0 ? interactive : intro;
+            g_fe_protect = protect;
+            g_title_opts.ticks = g_game_opts.ticks;
             frontend_select_mission(mission, variant);
             frontend_set_place(place);
-            if (!strcmp(screen, "roster")) ok = roster_screen();
+            if (!strcmp(screen, "title")) {
+                if (!interactive) g_title_opts.shot = shot;
+                ok = title_sequence(&g_fb);
+            } else if (!strcmp(screen, "roster")) ok = roster_screen();
             else if (!strcmp(screen, "pravda")) ok = pravda_screen();
             else if (!strcmp(screen, "missions")) ok = mission_select_screen();
             else if (!strcmp(screen, "briefing")) ok = briefing_screen();
