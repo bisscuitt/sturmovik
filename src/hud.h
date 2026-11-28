@@ -15,6 +15,7 @@
  * cockpit view (DS:d95b) or with the "HUD in outside views" option (cfg byte 9, DS:010f). */
 #ifndef SU_HUD_H
 #define SU_HUD_H
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "game.h"
@@ -41,5 +42,12 @@ void hud_set_damage(uint8_t level);
 /* FUN_1068_b8de: a hit on the windscreen adds a bullet hole (and maybe a second one), at most 2
  * calls count; drawn by gunsight_draw b97f in the cockpit view. Uses the RNG like the original. */
 void hud_windscreen_hit(void);
+/* Drawing part of draw_target_designator 1068:30a7, called by the targeting render callback
+ * target_designate_cb 1068:2d2f for the locked target (DS:0118) once it is found among the drawn
+ * objects: x, y = its screen position (maybe_project_to_screen 37b5), hit = the raw
+ * maybe_weapon_hit_probability 28f2 result, lock = the station has rounds, the weapon is guided
+ * (def +0x21) and weapon_can_lock 6ab6. Draws the 3/9 octagon (draw_target_bracket 2f7f) and,
+ * when locked, a second one sized by the hit probability. Verified on p10 (HOUSE at 7,66). */
+void hud_target_designator(int x, int y, int hit, bool lock);
 
 #endif

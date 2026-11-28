@@ -156,6 +156,8 @@ static int bearing_between(int32_t fx, int32_t fz, int32_t tx, int32_t tz)
     return a;
 }
 
+static void bind(const game_t *g);
+
 /* ------------------------------------------------------------------ pieces */
 
 /* hud_draw_number_tape 1068:bbab (x, value, label dx, label width); returns the top/bottom of
@@ -328,6 +330,34 @@ static void update_look_marker(const game_t *g)
     H.look_sy = (int16_t)(H.cy - y * 20.0 / 23.0 * f / z);
 }
 
+/* draw_target_bracket 1068:2f7f (x, y, a, b, colour): octagon with half-sides a (flat edges at
+ * distance b), the diagonals from (a+1, b-1) to (b-1, a+1) */
+static void target_bracket(int x, int y, int a, int b, uint16_t cw)
+{
+    int si = a + 1, di = b - 1;
+    rs_line(&H.rs, x + a, y - b, x - a, y - b, cw);
+    rs_line(&H.rs, x - si, y - di, x - di, y - si, cw);
+    rs_line(&H.rs, x - b, y - a, x - b, y + a, cw);
+    rs_line(&H.rs, x - di, y + si, x - si, y + di, cw);
+    rs_line(&H.rs, x - a, y + b, x + a, y + b, cw);
+    rs_line(&H.rs, x + si, y + di, x + di, y + si, cw);
+    rs_line(&H.rs, x + b, y + a, x + b, y - a, cw);
+    rs_line(&H.rs, x + di, y - si, x + si, y - di, cw);
+}
+
+void hud_target_designator(int x, int y, int hit, bool lock) /* 1068:30a7 (drawing part) */
+{
+    if (g_game.ejected) return;
+    bind(&g_game);
+    int16_t p = (int16_t)((int16_t)(hit * 0x19) >> 6);
+    if (p > 100) p = 100;
+    if (lock) {
+        int r = (0x67 - p) / 6;
+        target_bracket(x, y, (r >> 1) + 3, r + 10, H.color);
+    }
+    target_bracket(x, y, 3, 9, H.color);
+}
+
 /* ------------------------------------------------------------------ API */
 
 void hud_message_clear(void) { H.msg[0] = 0; }
@@ -387,7 +417,7 @@ void hud_init(game_t *g) /* 1068:b0c0, MCGA branch */
     gunsight_load();
 }
 
-void hud_draw(game_t *g) /* 1068:b1ae */
+static void bind(const game_t *g)
 {
     if (!H.rs_ok) {
         rs_init(&H.rs, g->fb->pixels, SCREEN_W, SCREEN_W, SCREEN_H);
@@ -397,6 +427,11 @@ void hud_draw(game_t *g) /* 1068:b1ae */
     rs_set_clip(&H.rs, g->viewport[0], g->viewport[1], g->viewport[2], g->viewport[3]);
     H.cx = H.rs.view_cx;
     H.cy = H.rs.view_cy;
+}
+
+void hud_draw(game_t *g) /* 1068:b1ae */
+{
+    bind(g);
     if (g->view_mode != H.last_view) H.look_dirty = true, H.last_view = g->view_mode;
 
     L = g->draw_cockpit ? k_layout_cp : k_layout_out;
