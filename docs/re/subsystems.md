@@ -207,35 +207,39 @@ exit:  config_save 3857:056e (su25.cfg incl. pilots); remove timer/kbd; sound_sh
 ## 5. World, missions and "scripts"
 
 - **Scenario list.** `scenario.bin` holds 31 records of 0x3c bytes: +00 title, +2d script file name ("recon.s"), +3b campaign mask (1/2/4 = 1991/92/93, 0xff = practice). `mission_select_screen` 2f5e:111e filters it (12 per page) and copies the chosen name to DS:e5c3.
-- **Placement files.** `load_scenario_file` 1068:81d2 parses both the world file `199N.w` (name table DS:0e72[year]) and the mission `.S`. It reads them with 8d66/8d78/8d89.
+- **Placement files.** `load_scenario_file(keep_blob, keep_tables, name)` 1068:81d2 parses the world file `199N.w` (name table DS:0e72[year], keep_tables=1) and then the mission `.S` (keep_blob=1). It reads them with 8d66/8d78/8d89; `scen_read_dword` puts the 3 file bytes into the top 24 bits of a long, so every position in memory is file units << 8. Ported in `src/mission.c` (`mission_init`/`mission_load`); `src/world.c` only converts its object list for the renderer.
   - The header is magic 0x6319, version 0x620.
-  - Then comes a location table of 11-byte records (types 0..8; per-type index DS:b4a8) terminated by 0xFF, then a string table.
-  - **Directives:** 0x83 random variant, 0x84, 0x85 random group (`scen_object_group` 904b), 0x87 name → DS:e59e, 0x88 bounds, 0x89/8a/8b flags.
-  - **Object records** can have prefixes: 0x80 heading, 0x82..0x84 difficulty/variant filters, 0x85..0x8b flags.
-  - **Position kinds:** 0 xyz, 1 xz, 2 random location, 3 per-year, 4/5/6 relative.
-  - **Special types:** -1 player start (DS:b47c, heading DS:0e44), -2 DS:e592, -3 7e34, -4 7699.
+  - Then comes a location table of 11-byte records {type, name, used, long x, long z} (types 0..8; name byte only for 1..7) terminated by 0xFF, then a string table. The per-type index DS:b4e8 (count) / DS:b4fa (first) is built from runs of equal type in table order (the shipped worlds are sorted by type). Type-6 locations also go to the airbase list DS:b4d0 (7d41).
+  - **Directives** (handled where they appear in the stream): 0x83 n: DS:b4a4 = n, DS:b4a2 = random(n) (position mode 3); 0x84 n: variant DS:b4a6 = random(n); 0x85 populate (904b); 0x87 title DS:e5de; 0x88 4 longs (3 kept at DS:e61f/e625/e62b); 0x89 DS:e35f = 0; 0x8a DS:e614 = DS:00e0 = 1 (FREE.S: no scoring); 0x8b DS:e3c5 = 1 (SHIP.S); 0x82 byte -> DS:e5d0; 0x81/0x86 byte skipped; 0x80 path skipped (8dac).
+  - **Object records:** attributes 0x80 heading, 0x82 kept only if tier DS:e667 >= 1, 0x83 kept only if tier >= 3 (the higher difficulties add escorts; earlier docs had these inverted), 0x84 v kept only in variant v, 0x85 objective (object flags |= 0x400), 0x86 slot, 0x87 brain into the friend list DS:e353 (6688), 0x88 name index, 0x89 per-object AI script (8074 resolves slot references), 0x8a/0x8b brain +5 |= 1 / 2. A dropped object makes no random pick and does not move the "previous" position.
+  - **Position kinds:** 0 xyz, 1 xz, 2 random location of type t, 3 per year x variant3, 4 previous kept object + d, 5 player start (already moved back) + d, 6 slot position + d.
+  - **Random location** (mode 2): `random(count of type t)` from the type's first location, then probe forward (wrapping inside the run) to the first unused one; fatal 0x2c/0x2d/0x2e for no table/no location/all used. If the object has a slot, the location's name byte becomes the slot name.
+  - **Special types:** 0x00 player start (class 0xffff): DS:b4bc = pos with z - 0x5dc00, heading DS:0e84; 0x01 landing (0xfffe): DS:e5d2; 0x02 position only; 0x0f airfield: a RUNWAY object (desc 0x941c) plus a record in DS:e468[7] (7a54) named by attr 0x88 or "<no location>"; 0x28 marker {pos, name} in the far list DS:0e88 (7e34; nothing reads it); 0x43 `u8 index, name`: map waypoint DS:e3d7[index] / DS:e407[index] (7699), so the order on the map is the index order (TAKEOFF 0, objectives, LANDING last); 0x4a falls through to the class path with a bogus pointer (unused).
+  - **Objects:** kind-0 class records: y += desc+0x28, then `world_create_object` 1068:4234: classes without class+0x16 & 4 are static (world_add_object_auto); with it the object gets a brain (maybe_ai_init_brain: `rand_bits(4)`), a scheduled wake time (`rand_bits(4)`), the global list if category class+0x12 < 4, the 0x89 script, and one `ai_behaviour` pass (516c; whether that draws random numbers is open). The player (class DS:1cc6, desc su25) and its shadow are created by `mission_load_world` before the files, so mission_init makes 12 RNG calls (rand16 for the reseed, the player brain, 2 for each of the 5 trucks of the world files) before the first placement pick, 13 if the weather is still to be picked.
+  - **Populate (0x85, 904b):** every unused location in table order: `random(10) > 0` marks it used, then `random(100)` against the 4-byte rows of DS:1024[type] (column tier>>1, last byte the object type); types 0x44..0x49 / 0x52..0x56 are groups (DS:0f86 / 0f6a) whose members get `random(200)-100` for x then z; objects face DS:0ea0[year] (+180 degrees unless class+0x16 & 2).
 - **Object type table.** 3b78:0002 (file 0x2dac2) holds 3-byte entries {u8 kind, u16 ptr} indexed by object type. It is read by `scen_read_object_type` 1068:8e67 and by 1068:917b.
   - kind 0: ptr is a single object descriptor (DS near pointer).
   - kind 1: ptr goes to the caller's first output (the alternate group/class form).
   - any other kind (e.g. type 2, the "no object" anchor): nothing is created.
   - Types 0/1 have the special ptrs 0xffff/0xfffe (player start / landing).
 - **Mission overlays: there is no script interpreter. Each `.S` ends with native 8086 code.**
-  - **Loading.** `load_scenario_file(keep_blob, keep_tables, name)` 1068:81d2 reads the trailer blobs `{0x00, u16 len, data}` up to 0xFF. With `keep_blob` set it `far_alloc`s `len` bytes and `far_memcpy`s the blob to offset 0 of the new segment. The far pointer `seg:0000` is stored at **DS:0e80** (the world agent's "DS:0E40" is the Ghidra-label convention, DS:0e80 − 0x40). `mission_code_free` releases it.
+  - **Loading.** `load_scenario_file` reads the trailer blobs `{0x00, u16 len, data}` up to 0xFF. With `keep_blob` set it `far_alloc`s `len` bytes and `far_memcpy`s the blob to offset 0 of the new segment. The far pointer `seg:0000` is stored at **DS:0e80**. `mission_code_free` releases it.
   - **No fixups.** The code is position-independent: it only uses CS-relative data and near jumps/tables.
-  - **Entry table.** The blob starts with `u16 entry[4]`, then cs:0008 (saved game DS), then the mission state bytes at cs:000a...
+  - **Entry table.** The blob starts with `u16 entry[4]`; then the mission state bytes, among them the saved game DS word (cs:0008 in most missions, cs:000a in ESCORT and IL86, cs:000b in AWAC and PILOTS).
   - **ABI.** The EXE does `les bx,[0e80]; mov ax,es:[bx+2k]` and then `call far DX:AX`, with the segment = blob seg.
     - The calls are MS C cdecl far: the caller pops the arguments, and the result comes back in AX.
-    - On entry DS = game DGROUP. Every entry starts `push bp; mov bp,sp; push si; push di; mov cs:[8],ds; mov ax,cs; mov ds,ax`, then restores DS from cs:[8] before `retf`.
+    - On entry DS = game DGROUP. Every entry starts `push bp; mov bp,sp; push si; push di; mov cs:[n],ds; mov ax,cs; mov ds,ax`, then restores DS before `retf`.
 
     | entry | called by | arguments ([bp+6]...) | returns | typical body |
     |---|---|---|---|---|
-    | 0 briefing | `mission_briefing` 1068:7494 | `char far *dst` (0x578-byte buffer), `char *` DS:e3c6, `int variant` (DS:b4a6), `int` random value (`rand16` 1ec0:8f46; the year is pushed before the call and stays on the stack as the next argument), `int year` (DS:e668) | - | stores variant in cs:000a and copies briefing text #variant into dst (`les di,[bp+6]; rep movsb`) |
-    | 1 kill | `mission_notify_kill` 1068:762a | `int target_index` (index into the mission target table DS:e386[5], from `mission_target_index` 7826) | - | sets a state flag (e.g. RECON: target 0 killed → cs:000d=1) |
-    | 2 event | `mission_notify_event` 1068:765e | `int code` | - | counts events, e.g. RECON: code 0x45 → `inc cs:000c`. 0x46 is sent by `mission_debrief` when the pilot died. Other senders: `fire_weapon`, `projectile_detonate`, `ai_behaviour`, `player_aircraft_update`. The exact meaning of 0x45 (a qualifying hit/pass?) is open. |
-    | 3 debrief | `mission_debrief` 1068:7529 | `char far *dst` (0x578-byte buffer), `int landing` (DS:e5f8), `int year` (DS:e668) | `int raw_score` (e.g. 1000 = success, 0 = fail), passed sign-extended to `score_mission` | `jmp cs:[variant*2+tbl]`, branch on the state bytes, copy the matching debrief text, return the score |
+    | 0 briefing | `mission_briefing` 1068:7494 | `char far *dst` (0x578-byte buffer), `int *` DS:e3c6 (the slot table), `int variant` (DS:b4a6), `int` rand16() (the year is pushed before the rand16 call and stays on the stack as the next argument), `int year` (DS:e668) | - | stores variant and copies briefing text #variant into dst. All 31 overlays read only dst and the variant. |
+    | 1 kill | `mission_notify_kill` 1068:762a | `int index`: position of the destroyed object in the slot table DS:e3c6[5] (`mission_target_index` 7826); not called for objects outside the table | - | sets a state flag or counts (RECON: index 0 -> cs:000d = 1; TANKS: any slot kill counts) |
+    | 2 event | `mission_notify_event` 1068:765e (Pascal) | `int code` | - | RECON counts 0x45 (photo pass); ESCORT: code 0 = pickup done. 0x46 is sent by `mission_debrief` for a dead pilot in a 0x8b mission. Other senders: `fire_weapon`, `projectile_detonate`, `ai_behaviour`, `player_aircraft_update`. |
+    | 3 debrief | `mission_debrief` 1068:7529 | `char far *dst`, `int landing` (DS:e5f8), `int year` (DS:e668) | `int raw_score` (1000 success, 500 partial, 0 fail), sign-extended for `score_mission` | `jmp cs:[variant*2+tbl]`, branch on the state bytes, copy the matching debrief text, then the template tail `02 06 02 08 02 09 00` (score, promotion/medals, damage report); the texts begin with code 07 (fate/landing story) |
 
-  - **No callbacks into the EXE.** A recursive-descent disassembly of all 31 overlays finds only `mov push pop retf cmp jmp jcc(je/jne/jge/jle) rep movsb les inc shl`, plus jump tables `jmp cs:[bx+tbl]`. There are no call/lcall/int instructions and no access to game memory except the caller's buffers. Everything the mission knows arrives as hook arguments.
-  - **Port.** Either hand-port the four entries per mission into data, or (simpler and faithful) write a ~200-line micro-interpreter for exactly that instruction subset, running on a 64 KB copy of the blob. It needs CS=DS=blob, ES:DI = the destination buffer and SS = a small private stack with the arguments pushed. This keeps the user's own `.S` files as the source of truth.
+  - **The DS:e3c6 table is the mission's slot table** (attr 0x86; the Ghidra label is DAT_41db_e386, so earlier notes called it "DS:e386"). It holds the slot objects (0 for a type-2 anchor); DS:e3d0[5] holds the slot names (template code 05 nn); DS:b466/b47a/b48e[5] the positions.
+  - **No callbacks into the EXE.** The entries execute only `push pop mov(8b 89 c7 c6 8c 8e a1) les cmp(80 83) jcc(74 75 7d 7e) jmp(e9 eb, ff /4 cs:[bx+tbl]) inc(fe) shl(d1) rep movsb retf` (`sturmovik --overlay-test` runs every entry of every mission over its argument range and lists the opcodes it executed). There are no call/int instructions and no access to game memory except the caller's buffers.
+  - **Port.** `src/overlay.c` interprets them on a fake memory (blob, DS slot table, text buffer, stack); unknown opcodes or other memory stop the run. Briefings equal the old static extraction for all 53 mission/variant pairs; hand-derived debrief scores (RECON, TANKS, ESCORT) are checked by `--overlay-test`.
 - **Obstacles.** 2e1c builds per-grid-cell lists of tall objects for terrain/obstacle height (`maybe_query_obstacle_height` 2e1c:033d). Collision is in 32e6 (`maybe_collide_segment_world` 014e: AABB outcodes plus height map).
 
 ## 6. Player, flight model, weapons, damage, HUD (1068 + 2e81 + 34b6)
@@ -344,23 +348,27 @@ exit:  config_save 3857:056e (su25.cfg incl. pilots); remove timer/kbd; sound_sh
   - `simple` sets DS:0111
 
   The hardware defaults come from `detect_video_adapter` 1ec0:350e (caps DS:de41) and `cpu_benchmark` 2cc5:0246, which also picks detail and cockpit speed.
-- **Scoring.** `score_mission` 2f5e:0e2f: raw points come from mission hook +6, and success is ≥1000. The result is then modified by fate and landing, multiplied by (tier+2)/5 and by DS:2432 {80,100,130}%.
-  - Promotion thresholds DS:2262 {1000,2000,...}; ranks are Jr. Lieutenant..Colonel (strings.bin 110..116).
-  - Medal rules:
+- **End of mission** (ported in `src/mission.c`, screens in `src/frontend.c`, all 0 px against DOSBox, `tools/frontend_regress.sh`):
+  - `evaluate_mission_end` 2f5e:0b48: 0x8a missions: landing 2, fate 0, score 0. Dead (fate DS:e3a3 >= 3): `pilot_clear_current`. Otherwise landing DS:e5f8 = 3 if within 2 x RUNWAY radius (XZ Manhattan, hi words) of the landing point DS:e5d2 and FM +0x2a6 == 1; 2 if within 512 units (hi word <= 1) of a type-6 runway box (78ce, extents in RUNWAY's descriptor area DS:9448..945c) and FM status 1; else 0 (when the nearest friendly brain object is 4 units closer than any enemy and DS:e60a is set it rolls `rand_bits(2)`, but the landing 1 it would select is overwritten by 0). Ctrl-Q on the runway therefore gives landing 2 ("you are at the wrong base") because start and landing airbases differ.
+  - `mission_debrief` 1068:7529: dead and not 0x8b: funeral picture only (2f5e:10d4 also clears the pilot), then back to the roster. Dead in a 0x8b mission: event 0x46 first. Then entry 3, `score_mission`, and unless 0x8a a picture: success -> brag (10bc), or square (10e5) in 0x8b missions; failure -> funeral if dead, else solitude ("solitud", the guard in the snow, 10c8). `show_fullscreen_pic` 2f5e:108a waits for a key. Then the MISSION OUTCOME report `show_report_screen(buf, 0, 8, 0x14, 0x90, 0x88)`: promotion offer first (y/n), "Enter to continue / S save to disk" is part of the enroll picture; Enter turns pages and leaves on the last one; then mission select (or the roster after a death).
+  - `score_mission` 2f5e:0e2f: success = raw >= 1000 (streak +1, campaigns-won bit, else streak 0). s = DS:e60b (in-flight score) + raw; fate 3 +500, fate 2 +200; < 0 -> 0. Landing 0: s >> 2; 1: lo16(s)*35/100 (`muldiv`, sign-extended); 2: s >> 1; 3: s. Then s = s*(tier+2)/5, s = s*DS:2432[year]/100 ({80,100,130}%), easy landings DS:d959: s*2/3, DS:d95a: 0, clamp >= 0. Total += s, promotion points (16 bit) += s (0 at Colonel); offered if DS:2262[rank] {1000,2000,2000,2000,2000,2000,1} < points.
+  - Promotion thresholds DS:2262; ranks are Jr. Lieutenant..Colonel (strings.bin 110..116).
+  - Medal rules (one of 0x10/0x02/0x08/0x04 per mission, plus 0x01; skipped if DS:d95a):
 
     | Bit | Medal | Rule |
     |---|---|---|
     | 0x01 | Superior Performance | DS:e7fd != 0 |
-    | 0x10 | Supreme Soviet Medal of Honor | tier ≥4, ≥4000, success |
-    | 0x02 | Soviet Hero's | tier ≥3, ≥3000 |
-    | 0x08 | VVS Special Air Combat | tier ≥2, ≥6 kills |
-    | 0x04 | Aviation | tier != 0, >5 kills |
+    | 0x10 | Supreme Soviet Medal of Honor | tier >= 4, DS:e7fd, s >= 4000, success |
+    | 0x02 | Soviet Hero's | tier >= 3, s >= 3000, success |
+    | 0x08 | VVS Special Air Combat | tier >= 2, kills DS:e619 >= 6, success |
+    | 0x04 | Aviation | tier >= 1, DS:e619 + DS:e61b >= 6, success |
 
+- **Loadout.** `apply_loadout` 2f5e:33a2: for each of DS:30d3 = 11 stations, entry = DS:3138[hp] + 5*weapon: DS:e1eb[hp] = word +0 (weapon definition, 0 = none), DS:e203[hp] = word +2 (rounds/stores), DS:e219[hp] = byte +4 (used per trigger pull: 10 for the cannon, 1 otherwise). With reset: station DS:e201 = 0, DS:e1e5 = DS:e1eb[0], flares/chaff DS:e22f/e230 = 0xff. Station 0 is the cannon (def 0x1462, 2400 rounds). Weapon 12 has no definition: it is a **drop tank** (the "FUEL" label in WEAPONS.PIC); leaving the loadout screen sets DS:2cc2 = 500 per tank, and `fm_create` sets the FM fuel +0x1fa = +0x202 (750 in su25.fmd) + DS:2cc2 (24.8). The flight model reads nothing else of the stores (no weight term).
 - **Text.** strings.bin is NUL-separated: entry n is found by skipping n NULs. `strings_bin_get_copy` 2f5e:0d6f returns entry n. The report/template engine is 2f5e:003f/0415/1dfd (control codes 0..0x14, word wrap, PgUp/PgDn).
 - **Screens.**
   - title 2c44; roster 2266 (Up/Down, Enter, +/- rank, D delete, L/S load/save)
   - Pravda 1591 (date, weather, 4 news, campaign story); map 1ba8
-  - funeral/brag/solitude/square (2f5e:10bc..10e5)
+  - brag 10bc, solitude 10c8, funeral 10d4, square 10e5 (`show_fullscreen_pic` 108a); see End of mission
 - **Front-end details** (established while porting `src/frontend.c`; every screen is 0 px against DOSBox, see `tools/frontend_regress.sh`):
   - Colours on VGA: DS:cd2c = 1 (256-colour palette indices), DS:cd2d = 0. Titles and selected entries use 4, body text 0, key help 15.
   - `gfx_fill_rect` takes `colour | pattern<<8`; 0xff is solid. Pattern 0x5a is a 50% checkerboard (odd rows use the high nibble, even rows the low one, bit `x&3`): roster bottom strip, popup shadows.
@@ -370,9 +378,9 @@ exit:  config_save 3857:056e (su25.cfg incl. pilots); remove timer/kbd; sound_sh
   - `expand_report_template` 2f5e:0415 (switch table at 2f5e:0859, decoded from raw bytes): `text_insert(s, n)` deletes n bytes at the cursor and inserts s, then the scan continues 1 byte later, so several inserts at one cursor come out in reverse order. Codes: 00 end, 01/04/0e/10 kept, 02 section break (DS:b708[]), 03 → byte 13, 05 nn place name of mission slot nn, 06 mission+total score (strings 0x24), 07 fate/landing story (0x12+random(5), 0x17, 0x38+fate, 0x3e+fate, 0x7e), 08 promotion (0x6c/0x6d) + mission medals + "PERSONNEL REPORT" (once), 09 aircraft damage report (DS:e7fe, DS:bab4), 0a "enemy's" (0x23+year), 0b weather report (0x59 + 0x25+weather + wind 0x60/0x61, both empty), 0c "SU-25", 0d repair cost DS:e800, 0f strings 0x58, 11 rank, 12 career medals, 13 score or "New pilot.", 14 name.
   - Roster template DS:2750 `Name: 14 01 Rank: 11 01 Summary: 13 12`. Career ribbons are blitted transparently and never erased, so they stay on screen when moving to a pilot with fewer medals (the original does this too).
   - Pravda RNG order: pick_weather (if DS:1df3), face sx, face sy (random(3)*32 in faces pic), day random(28)+1, month random(5) (Nov..Mar, DS:2650), campaign story random(3)+6, two stories random(9) (rejecting used ones). Headline = strings 0x65+2*year and the next entry.
-  - Mission placement (1068:81d2) as needed by the map: position mode 2 = `random(count of unused locations of type t)`, counted in table order; the slot's place name is the location's name byte. Confirmed: the picks that reproduce the waypoints of a capture also reproduce the place name in its briefing.
+  - Mission placement (1068:81d2, sec. 5): position mode 2 = `random(count of type t)` and a forward probe to the next unused location; the slot's place name is the location's name byte. Confirmed: the picks that reproduce the waypoints of a capture also reproduce the place name in its briefing.
   - Map: `world_to_map_xy` x = (pos_x>>16)*211/1031 + {3,98,61}[year] − 4, y = 0xb6 − (pos_z>>16)*183/1031 (positions in memory are file units <<8). Legend at DS:2668 {236,86},{8,84},{4,84}; the landing waypoint is listed last.
-  - Loadout: weapon id per hardpoint DS:314e; stock DS:3172[id][rank]; Up/−: previous id with stock, Down/+: next id until the list's 0xffff; Left/Right walk DS:31f9. Weapon 12 is "empty" (+500 fuel each, DS:2c82). Leaving saves su25.cfg with the custom-loadout flag set.
+  - Loadout: weapon id per hardpoint DS:314e; stock DS:3172[id][rank]; Up/−: previous id with stock, Down/+: next id until the list's 0xffff; Left/Right walk DS:31f9. Weapon 12 is a drop tank (+500 fuel each, DS:2cc2; see Loadout below). Leaving saves su25.cfg with the custom-loadout flag set.
   - su25.cfg written by the port is read back correctly by the original.
 - **In-flight menu bar** 2d62:00d0: 5 menus (DS:106e count, DS:1070 0x18-byte descriptors): ?, SOUND, CONTROL, VIEW, SIM. Popups use 2ea2:0553/05fa/0648.
 - **Disk swap and errors.**
@@ -477,7 +485,7 @@ exit:  config_save 3857:056e (su25.cfg incl. pilots); remove timer/kbd; sound_sh
 
 - The flight model internals (34b6: 1005's sub-steps, fmd record semantics, the .fme format, damage tables). This is the biggest gap.
 - AI behaviour code: 1068:472a/51e0/6d20 (asm or garbled decompile). SAM/AAA/fighter logic.
-- Mission overlays: the exact meaning of event 0x45 (and any other event codes), the meaning of briefing argument 2 (DS:e3c6), and how the target table DS:e386 relates to the 0x86 slot attribute. The ABI itself is settled (sec. 5).
+- Mission overlays: who sends event 0x45 and other codes (RECON needs 8 x 0x45 = photo passes; ESCORT code 0 = pickup), and the per-object AI scripts (attr 0x89, resolved by 8074). Whether `ai_behaviour`'s first pass at object creation draws random numbers (affects --picks scripts after the first dynamic mission object).
 - Sound driver internals and fns 8/0xa/0xc; the sfx id → sound mapping; the .sng format.
 - Polygon types 1..4 in `draw_bsp` (handlers 1ec0:a365..a5a7), the internals of `gfx_fill_polygon`, and the argument order of `gfx_line` 1d40 and the horizon 7cf6.
 - The exact *.msk mask blit path (probably `blit_rect` with mask bitmaps) and the MCGA present routine details.

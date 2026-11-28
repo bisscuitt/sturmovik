@@ -93,7 +93,7 @@
 1068:76ee	waypoint_next	key z: DS:e447 = next waypoint
 1068:7707	waypoint_prev	key Z: DS:e447 = previous waypoint
 1068:771a	waypoint_reached_check	every 3s: DS:0e86=1 if player within range of waypoint DS:e3d7[DS:e447] (12-byte xyz)
-1068:7826	mission_target_index	index of object in mission target table DS:e386[5] or -1
+1068:7826	mission_target_index	index of object in the mission slot table DS:e3c6[5] or -1
 1068:7e8e	mission_load_world	create player object (DS:011c), load NNNN.w world file (DS:0e72[year]) and mission file (DS:e5c3), place player at start
 1068:81d2	load_scenario_file	parse binary .w/.s placement file (magic 0x6319 ver 0x620): location tables, strings, object records with 0x80-0x8b modifier opcodes
 1068:8d31	scenario_free_tables	free location table DS:0e78 and string table DS:0e7c
@@ -102,7 +102,7 @@
 1068:8d78	scen_read_word	read u16 from scenario stream
 1068:8d89	scen_read_dword	read u32 from scenario stream
 1068:8e67	scen_read_object_type	read object class ref
-1068:904b	scen_object_group	opcode 0x85: spawn random group
+1068:904b	populate_locations	command 0x85: every unused location, random(10)>0: random(100) roulette in DS:1024[type] (column tier>>1)
 1068:91f2	decoy_pool_init	2 decoy objects (model 0x5112) DS:b5a2/b586 stride 0x1c, clear jammers DS:e5f9/e5fa
 1068:925b	spawn_decoy	launch flare(1)/chaff(2) object at player, side offset angle
 1068:93da	decoys_update	per-frame decoy motion/expiry
@@ -571,8 +571,8 @@
 2f5e:0924	load_medal_pic	load "medal" pic into DS:2270
 2f5e:0936	free_medal_pic	
 2f5e:0940	draw_rank_and_medals	rank insignia (DS:23a8 table) and medal ribbons/awards (DS:23ec table, DS:23e8 sprite coords) on enroll screen
-2f5e:0b48	evaluate_mission_end	sets DS:e5f8 landing result (0 down/ejected,2 other field,3 home) and clears pilot if fate>=3 (dead); abort -> score 0
-2f5e:0c38	scan_nearest_airfields	recursive object-tree scan: min distance to friendly (DS:b736) / enemy (DS:b738) airfields
+2f5e:0b48	evaluate_mission_end	aborted(0x8a): landing 2 score 0; dead: clear pilot; else landing DS:e5f8 = 3 near landing point + FM status 1, 2 within 512 units of a type-6 runway box + status 1, else 0 (rand_bits(2) rolled but overwritten)
+2f5e:0c38	scan_nearest_airfields	recursive object scan: min XZ distance to friendly (class+0x16&2, DS:b738) / enemy (DS:b736) brain objects
 2f5e:0cfd	load_strings_bin	strings.bin -> far ptr DS:b73a
 2f5e:0d1b	free_strings_bin	
 2f5e:0d2d	strings_bin_get	far ptr to entry n (n NULs from start)
@@ -583,10 +583,10 @@
 2f5e:0e10	wait_key_ctrlc	blocking key; Ctrl-C -> exit prompt
 2f5e:0e2f	score_mission	apply landing/fate modifiers, rank and campaign multipliers, update career score, promotion eligibility, medals; returns success (>=1000 pts)
 2f5e:108a	show_fullscreen_pic	load pic, wipe in, wait key
-2f5e:10bc	show_brag_screen	success
-2f5e:10c8	show_solitude_screen	"solitud" pic: failure, alive
-2f5e:10d4	show_funeral_screen	pilot dead; clears current pilot
-2f5e:10e5	show_square_screen	"square" pic: success with DS:e3c5 set
+2f5e:10bc	show_brag_screen	success: "brag" pic
+2f5e:10c8	show_solitude_screen	failure, alive: "solitud" pic (snow, guard)
+2f5e:10d4	show_funeral_screen	dead: "funeral" pic, then pilot_clear_current
+2f5e:10e5	show_square_screen	success in a 0x8b mission (SHIP.S): "square" pic
 2f5e:10f2	mission_select_draw_footer	
 2f5e:111e	mission_select_screen	scenario.bin list (12/page), copies script name to DS:e5c3; returns !Esc
 2f5e:12b1	filter_scenarios_by_campaign	keeps records with (1<<campaign)&rec[0x3b], count DS:b80a
@@ -920,12 +920,11 @@ DS:e230	g_chaff
 DS:e2f9	g_terrain_detail	0..9 (, .)
 DS:e345	g_ai_wake_list	brain list sorted by wake time
 DS:e378	g_ai_cur	working copy of current AI brain
-DS:e386	g_mission_targets	5 near ptrs to mission target objects
 DS:e3a3	g_mission_result	4 crashed, 5 died of wounds, >2 = dead
 DS:e3a4	g_pilot_active	
 DS:e3a5	g_pilot_name	
 DS:e3c4	g_pilot_pravda_ok	record+0x20; set by Enter on Pravda; game_main skips Pravda while set
-DS:e3c5	maybe_g_debrief_flag	selects square vs brag / funeral path
+DS:e3c5	g_mission_flag_8b	command 0x8b (SHIP.S): debrief even when dead (event 0x46), "square" instead of "brag"
 DS:e3d5	g_num_waypoints	map waypoints (records 12 bytes at DS:e3d7)
 DS:e3d7	g_waypoints	12-byte xyz each
 DS:e447	g_cur_waypoint	
@@ -941,7 +940,7 @@ DS:e609	g_cockpit_speed	0 slow 1 medium 2 fast
 DS:e60b	g_mission_score	long
 DS:e60f	g_pilot_total_score	long, record+0x21
 DS:e613	g_promotion_offered	
-DS:e614	g_mission_aborted	
+DS:e614	g_mission_aborted	command 0x8a (FREE.S, with DS:00e0): no scoring, landing 2, no picture
 DS:e615	g_pilot_medals	bitmask, record+0x25
 DS:e616	g_mission_medals	
 DS:e617	g_pilot_win_streak	record+0x26
@@ -963,8 +962,8 @@ DS:e6e3	g_look_sy
 DS:e7f9	g_dmg_jammers	
 DS:e80e	g_pilot_slots	4 x 0x38 pilot records (saved in su25.cfg)
 DS:e95e	g_crit_err	
-1068:7850	world_name_get	far ptr to world name table entry n (DS:0e3c), NULL if n >= count DS:b46c
-1068:789e	world_name_copy	(dst, n) copies world_name_get(n); template code 05 nn uses DS:e3d0[nn]
+1068:7850	scen_name_get	far pointer to name table entry n (DS:0e7c, count DS:b4ac) or NULL
+1068:789e	scen_name_copy	copy name table entry into a near buffer (template code 05 nn)
 2f5e:0ae7	draw_career_ribbons	tail of draw_rank_and_medals: 24x6 ribbons from medal pic (16, bit*6) at (220,72) stacked by 8, columns of 3 (never erased: they persist when switching roster slots)
 DS:00da	g_flag_force_roster	byte 0: roster only when no active pilot
 DS:00db	g_flag_force_pravda	byte 0: Pravda only while !g_pilot_pravda_ok
@@ -973,7 +972,7 @@ DS:1df3	g_weather_pending	byte 1 at start; pick_weather 1068:aa92 clears it
 DS:b864	g_roster_new_pilot	set after naming a new pilot; enables +/- rank
 DS:cd2c	g_ui_256colours	1 on MCGA/VGA: front end picks palette indices 0x2c/0x2b/0xda/0xae/0x12
 DS:cd2d	g_ui_alt_colours	0 on VGA: titles 4, map legend outline 1, loadout footer 0x0c, Pravda footer 8
-DS:e3d0	g_slot_place_name	per mission slot: world name index of the slot object's random location (template code 05 nn)
+DS:e3d0	g_mission_slot_names	byte[5] name index per slot (location name of a mode-2 pick, or attr 0x88); template code 05 nn
 DS:e7fe	g_aircraft_damage	debrief damage level: 0 undamaged, <5 light, <25 significant, else wrecked (template code 09)
 DS:e800	g_repair_cost	thousands of rubles (template code 0d)
 DS:2c82	g_fuel_bonus	+500 per empty hardpoint (weapon 12), set by weapons_loadout_screen
@@ -985,3 +984,53 @@ DS:31ce	g_hardpoint_box	{x,y}[11] 24x32 weapon sprite boxes on the load screen
 DS:3206	g_hardpoint_label	{x,y}[11] label positions
 DS:3232	g_weapon_label_sprite	{sx,sy}[13] in weapons pic; heights DS:3266
 DS:31f9	g_hardpoint_order	hardpoints left to right {0,0,9,7,5,3,1,2,4,6,8,10,0} for Left/Right
+1068:7685	waypoints_reset	DS:e3d5 = 0, current waypoint DS:e447 = 1
+1068:7699	waypoint_set	(name, pos, index): type 0x43 object -> DS:e3d7[index] (12 bytes), name DS:e407[index]; count = max(index+1)
+1068:77b8	mission_slots_clear	zero the slot object table DS:e3c6[5]
+1068:77c9	mission_slot_register	(name, slot, pos, obj): attr 0x86 -> DS:e3c6[slot] = obj, DS:e3d0[slot] = name index, pos DS:b466/b47a/b48e[slot]
+1068:78ce	runway_box_dist	XZ distance from a point to an airbase runway box (extents DS:9448/944c x, DS:9458/945c z)
+1068:79c4	airfields_clear	zero DS:e468[7] (0x31-byte airfield records), count DS:b4c8
+1068:79d8	airfields_free	free the airfields' far scripts (+0x2f)
+1068:7a54	airfield_add	type 0x0f object: record {obj, pos, name[32]} + 0x23-byte far script
+1068:7cdb	player_near_landing_point	XZ distance player..DS:e5d2 <= 2 x RUNWAY radius (hi words)
+1068:7d2d	airbases_clear	DS:b4d0 list of type-6 locations, count DS:b4ce
+1068:7d41	airbase_add	type-6 location (x, z) -> DS:b4d0[DS:b4ce++]
+1068:7d7e	nearest_airbase_dist	min runway_box_dist from the player over DS:b4d0 (DX = hi word)
+1068:7dfa	markers_alloc	far list DS:0e88 for 5 type-0x28 markers (0x2b bytes), count DS:e5c1
+1068:7e22	markers_free
+1068:7e34	marker_add	(pos, name): type 0x28 object
+1068:8074	scen_resolve_script	attr 0x89 per-object AI script: replaces slot references (0xf3.., 0xf8..) with slot objects/positions
+1068:8dac	scen_skip_path	command 0x80: read and drop (fails if more than 0x14 points)
+1068:8ec1	populate_object	(z, x, class): class object at a location, yaw DS:0ea0[year] (+0x5a0 unless class+0x16&2), brain if class+0x16&4
+1068:8fa5	populate_group	(z, x, members): group of {class, dx, dz} spread by random(200)-100 each
+1068:917b	random_object_class	roulette over table 3b78:0133
+1068:6674	friend_brains_clear	DS:e353[5], count DS:e35d
+1068:6688	friend_brain_add	attr 0x87 objects and the player: DS:e353[]
+DS:e3c6	g_mission_slots	5 near ptrs to the objects of mission slots 0..4 (attr 0x86); the kill hook gets the index (Ghidra label DAT_41db_e386)
+DS:b4a2	g_variant3	command 0x83: random(n), position mode 3 picks [year][variant3]
+DS:b4a4	g_variant3_count
+DS:b4a6	g_variant	command 0x84: random(n); attr 0x84 v keeps objects of variant v; briefing/debrief entry argument
+DS:b4b0	g_scen_prev_pos	3 longs: position of the previous kept object (position mode 4)
+DS:b4bc	g_player_start	3 longs: type 0x00 position with z - 0x5dc00 (1500 units back); mode 5 is relative to it
+DS:0e84	g_player_start_heading	attr 0x80 of the type 0x00 object
+DS:e5d2	g_landing_pos	3 longs: type 0x01 position (landing waypoint, evaluate_mission_end)
+DS:b466	g_slot_pos	slot positions: x DS:b466[5], y DS:b47a[5], z DS:b48e[5] (position mode 6)
+DS:b4ce	g_nairbases
+DS:b4d0	g_airbases	{long x, z}[] type-6 locations
+DS:b4e8	g_loc_type_count	word[9] locations per type (last contiguous run in table order)
+DS:b4fa	g_loc_type_first	far ptr[9] first location of the type
+DS:0e78	g_locations	far table of 11-byte locations {type, name, used, long x, long z}, count DS:b4ae
+DS:0e7c	g_scen_names	far name table of the world file, count DS:b4ac
+DS:e5de	g_mission_title	command 0x87
+DS:e5c1	g_nmarkers	type 0x28 markers in the far list DS:0e88
+DS:e468	g_airfields	7 x 0x31 bytes, count DS:b4c8 (type 0x0f objects)
+DS:e353	g_friend_brains	word[5] brains of the player and attr-0x87 objects, count DS:e35d
+DS:2cc2	g_fuel_bonus	+500 per drop tank (loadout weapon 12); fm_create: FM +0x1fa fuel = +0x202 (750) + bonus<<8 (Ghidra label DAT_41db_2c82)
+DS:e1e9	g_station_count	DS:30d3 = 11
+DS:e1eb	g_station_def	word[11] weapon definition per station (0 = empty / drop tank)
+DS:e203	g_station_count_left	word[11] rounds/stores left
+DS:e219	g_station_per_shot	word[11] rounds used per trigger (10 for the cannon, 1 for stores)
+DS:e619	g_kills_a	kill counter (projectile_detonate); medal 8 needs >= 6
+DS:e61b	g_kills_b	second kill counter; medal 4 needs a+b >= 6
+DS:e7fd	g_superior_perf	medal 1 (superior performance); also needed for medal 0x10
+DS:e60a	g_player_detected	set by player_detection_update; enables the bail-out roll in evaluate_mission_end

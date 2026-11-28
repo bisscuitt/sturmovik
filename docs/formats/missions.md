@@ -26,11 +26,13 @@ The list order is the campaign order: 10 missions each for 1991, 1992 and 1993, 
 * **Targets** are the objects that carry attribute **0x85** (sets object flag bit 2). In TANKS these are
   exactly the four vehicles of each group. The extra escorts are gated by difficulty
   (`0x82`/`0x83`) and are not targets.
-* **Slots:** attribute **0x86 n** registers the object in mission slot n. Slot 0 is usually a
-  `type 0x02` "no object" anchor placed at a random location of type 7 (or of type 6/5). The group is then
-  positioned with mode 6 (slot 0 + offset). The mission code reads the slots.
-* The `0x28`/`0x43` string objects name the waypoints shown on the map (TAKEOFF, LANDING,
-  "ARMOR GROUP", ...).
+* **Slots:** attribute **0x86 n** (n < 5) registers the object in mission slot n: DS:e3c6[n] = object,
+  DS:e3d0[n] = name index (the picked location's name), position for mode 6. The anchor is usually a
+  `type 0x02` "no object" at a random location of type 7 (or 6/5), and the group is positioned with
+  mode 6 relative to it. The mission code's kill hook gets the slot index of a destroyed object, and
+  template code `05 nn` prints slot nn's place name.
+* The `0x43` objects (`u8 index, name`) are the map waypoints, in index order (TAKEOFF = 0, LANDING
+  last); the `0x28` objects repeat the names into a list the game never reads.
 
 ## Trailer blob: mission overlay
 
@@ -43,20 +45,26 @@ u8  state[]        cs:000A.. state bytes set by the handlers
 ... briefing text, code, debriefing text pool, main logic
 ```
 
-* **entry 0** `(char far *dst, int variant)` copies the briefing into `dst`. It uses either `mov si,imm;
-  mov cx,imm; rep movsb` (one text) or offset and length tables indexed by `2*variant`.
-  `mission.py` follows those operands to extract each briefing exactly.
+* **entry 0** `(char far *dst, int *slots, int variant, int rand, int year)` copies the briefing into
+  `dst`. It uses either `mov si,imm; mov cx,imm; rep movsb` (one text) or offset and length tables
+  indexed by `2*variant`; no shipped overlay reads the other arguments. The engine runs it in
+  `src/overlay.c`; `mission.py` follows the operands to extract each briefing statically.
 * **entries 1 and 2** are small handlers. Entry 1 often stores its argument or sets `cs:000A`, sometimes
   dispatching through a jump table (`jmp cs:[bx+tbl]`). Entry 2 is often empty.
 * Between the end of entry 2 and entry 3 sits the **debriefing pool**: success, partial-success and
-  failure messages, often one set per variant. The messages are separated by `07` and/or trailers
-  like `02 06 02 08 02 09 00`, which are not decoded.
-* **entry 3** is the main mission logic (scoring and choosing the debriefing). Left to the remap analysis.
+  failure messages, often one set per variant. Each message begins with template code `07` (the
+  fate/landing story), and entry 3 appends the tail `02 06 02 08 02 09 00` (section break, mission and
+  total score, promotion + medals + PERSONNEL REPORT, aircraft damage report).
+* **entry 3** `(char far *dst, int landing, int year)` picks the debriefing from the state bytes and
+  returns the raw score (1000 success, 500 partial, 0 failure). Examples: RECON = 8 events 0x45
+  (photo passes) and target slot 0 untouched; TANKS = 4 slot kills (500 for 1..3); ESCORT = event 0
+  (pickup) and no kill.
 * Text control bytes: `01` paragraph break, `0A` newline, `05 nn` insert place name `nn`.
-* **Calls:** a linear `objdump -m i8086` pass finds **no `call`/`lcall` instructions at all** in
-  any of the 31 overlays. The overlays are self-contained: the EXE calls the four entries, and the
-  entries only read and write their own segment and the caller-supplied buffers. The EXE side of
-  that ABI (who calls entries 1–3, with which arguments) is for remap.
+* **Calls:** there are **no `call`/`lcall`/`int` instructions** in any of the 31 overlays. The
+  overlays are self-contained: the EXE calls the four entries (docs/re/subsystems.md sec. 5 has the
+  ABI), and the entries only read and write their own segment and the caller-supplied buffers.
+* Flags in the command stream: `0x8a` (FREE.S) disables scoring and the end picture; `0x8b`
+  (SHIP.S) debriefs even a dead pilot (event 0x46) and shows "square" instead of "brag".
 
 ## Summary
 

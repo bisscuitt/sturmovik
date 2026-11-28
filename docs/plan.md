@@ -36,11 +36,13 @@ Front end (`src/gfx.c`, `text.c`, `input.c`, `rng.c`, `career.c`, `mission.c`, `
   like `game_main` (title animation 2c44 not ported; copy protection is `--screen protect`)
 - [x] headless testing: `--keys` (scripted DOS key codes; the frame shown when they run out is saved to `--shot`)
   and `--picks` (results of the game's RNG calls, to reproduce a capture)
-- [ ] debrief/medal/funeral/brag screens (report engine and `draw_rank_and_medals(0)` are in place, untested)
-- [ ] briefing text comes from a static parse of the overlay's entry 0; waypoints/place names from a simplified
-  placement pass (`src/mission.c`) that the real mission loader should replace
+- [x] debrief: solitude/funeral pictures, promotion offer, MISSION OUTCOME pages, return to mission select/roster
+  (`--screen debrief`, 16 more cases, all 0 px)
+- [x] mission runtime (`feature/mission-runtime`): `src/mission.c` ports load_scenario_file 1068:81d2 (one
+  placement for the front end and the renderer), `src/overlay.c` runs the mission code blobs (briefing text,
+  kill/event hooks, debrief score), evaluate_mission_end / score_mission / medals, apply_loadout
 
-3D renderer (`feature/renderer`): `src/exe.c` (EXEPACK unpack of the user's SU25.EXE), `fixmath.c`, `model.c` (PNT + EXE faces/trees via descriptors), `world.c` (.w/.S placement, RNG, 0x85 population), `render.c` (render_view: camera, frustum, grid, LOD, sort, horizon), `render_obj.c` (draw_object: shift-table/CSD vertex transform, side cache, draw tree, clip, primitives), `raster.c` (2D primitives, emulator-verified byte-identical to the original), `view.c` (`sturmovik --view`: headless `--shot` or fly-cam).
+3D renderer (`feature/renderer`): `src/exe.c` (EXEPACK unpack of the user's SU25.EXE), `fixmath.c`, `model.c` (PNT + EXE faces/trees via descriptors), `world.c` (the renderer's view of the mission loader's objects), `render.c` (render_view: camera, frustum, grid, LOD, sort, horizon), `render_obj.c` (draw_object: shift-table/CSD vertex transform, side cache, draw tree, clip, primitives), `raster.c` (2D primitives, emulator-verified byte-identical to the original), `view.c` (`sturmovik --view`: headless `--shot` or fly-cam).
 - Outside views of the RECON airbase match DOSBox structurally (same objects, colours, draw order, horizon, stars); differences are a few pixels on edges plus a handful of far ground objects (see subsystems.md §4 "Renderer details" and the open list below).
 - Open: far forests/rivers crossing a side plane differ from the original (clipper arithmetic being ported exactly); control tower position; type-4 far callbacks (RUNWAY lights?, EXPLOSIO); pre-draw hooks (SU25/HOKUM/KC135/BRDM parts) and rotating parts (0x07 nodes); the image cache; the per-frame time-slicing (a still frame equals the stride-1 frame).
 1. platform: window, 8-bit framebuffer + palette, input, timer, OPL audio
@@ -56,10 +58,12 @@ Higher resolution and widescreen via an optional GL renderer, remappable control
 - The copy protection is a manual word lookup. Answers are in `strings2.bin` (English word + transliterated Russian in the Cyrillic font's encoding), e.g. ЭКИПАЖА = "cockpit".
 
 ## Hand-off: front end → gameplay/renderer
-- **Map positions.** Positions are file units <<8. The map uses pos>>16: x = (x>>16)*211/1031 + {3,98,61}[year] - 4, y = 0xb6 - (z>>16)*183/1031.
-- **Random locations.** "Random unused location of type t" = random(count of unused locations of that type), counted in table order. A slot's place name is that location's name byte (DS:e3d0[slot], template code `05 nn`). The landing waypoint is listed last.
-- **`src/mission.c`** is a simplified placement pass. Replace it with a port of the real loader 1068:81d2. The briefing and map only need the waypoint list, slot place names, variant and briefing text.
-- **Briefing text** is extracted statically from overlay entry 0 (a `rep movsb` of one of N texts). Once the 8086 overlay interpreter exists, run entry 0 there instead.
-- **Loadout.** `apply_loadout` is a stub. It must copy the 5-byte entries from the per-hardpoint tables at DS:3138 into the stores at DS:e1ab/e1c3/e219 (weapon ids in `g_career.p.hardpoints[]`). Each empty hardpoint (weapon 12) adds 500 to DS:2c82, probably fuel.
-- **Hand-off point.** `frontend_run()` in `src/frontend.c` prints "ready to fly" after the loadout; mission_init and the flight loop go there. Esc in briefing/loadout already returns to mission select.
-- **Regression.** Run `tools/frontend_regress.sh` after any front-end change (24 cases, all 0 px).
+- **Map positions.** Positions are file units <<8 (raw). The map uses pos>>16: x = (x>>16)*211/1031 + {3,98,61}[year] - 4, y = 0xb6 - (z>>16)*183/1031.
+- **Regression.** Run `tools/frontend_regress.sh` after any front-end change (40 cases incl. the end of mission, all 0 px).
+
+## Hand-off: mission runtime → game loop (`src/mission.h`)
+- **Init.** `mission_init(file, year, tier, ticks)` = the loading part of mission_init 1068:aad5 (rand16 reseed, weather, player + shadow = objects 1 and 2, `199N.w`, the `.S` with its overlay). `g_mis` holds everything game_main needs: objects (`mis_obj`: class, descriptor, raw position, heading, global/brain/objective flags, slot, AI script), player start `start` (already 1500 units back) and `start_heading`, landing point, slots (`slot_obj`/`slot_name`/`slot_pos`), map waypoints, airfields, airbases, friend brains, variant, title, flags (no_score 0x8a, debrief_flag 0x8b). `mission_make_briefing()` runs entry 0 (the front end does both in `frontend_load_mission`).
+- **Loadout.** `mission_apply_loadout(hardpoints, reset)` fills `g_stores` (station defs/rounds/per-shot, flares/chaff, selected station); `g_stores.fuel_bonus` is the drop-tank fuel for fm_create.
+- **Per frame.** `mission_notify_kill(obj_id)` when an object dies (calls entry 1 only for slot objects), `mission_notify_event(code)` for the event hook. The mission end time DS:cd88 is game-loop state (0xffff at start, clock+4 s after death, 0 for Ctrl-Q).
+- **End.** Set `g_career.fate` (DS:e3a3), `ditched` (DS:bab4), `damage`, `kills`, `superior`, `mission_score` (in-flight points), then `mission_evaluate_end(&in)` with the player position and FM status, then `debrief_screen()` (front end) which runs entry 3, `mission_score`, the pictures and the report; afterwards mission select if `g_career.p.active`, else the roster.
+- **RNG.** All calls go through rng.c in the game's order; `--picks` needs 12 (13 without Pravda) values for mission_init before the first placement pick, see `tools/frontend_regress.sh`.
