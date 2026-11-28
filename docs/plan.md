@@ -37,7 +37,8 @@ Front end (`src/gfx.c`, `text.c`, `input.c`, `rng.c`, `career.c`, `mission.c`, `
 - [x] headless testing: `--keys` (scripted DOS key codes; the frame shown when they run out is saved to `--shot`)
   and `--picks` (results of the game's RNG calls, to reproduce a capture)
 - [x] debrief: solitude/funeral pictures, promotion offer, MISSION OUTCOME pages, return to mission select/roster
-  (`--screen debrief`, 16 more cases, all 0 px)
+  (`--screen debrief`); success path (brag, square, medal, promotion) captured with a test EXE that forces
+  the raw score (`build/re/SU25_SCORE10K.EXE`) and mirrored with `--raw-score`; 28 more cases, all 0 px
 - [x] mission runtime (`feature/mission-runtime`): `src/mission.c` ports load_scenario_file 1068:81d2 (one
   placement for the front end and the renderer), `src/overlay.c` runs the mission code blobs (briefing text,
   kill/event hooks, debrief score), evaluate_mission_end / score_mission / medals, apply_loadout
@@ -59,7 +60,7 @@ Higher resolution and widescreen via an optional GL renderer, remappable control
 
 ## Hand-off: front end → gameplay/renderer
 - **Map positions.** Positions are file units <<8 (raw). The map uses pos>>16: x = (x>>16)*211/1031 + {3,98,61}[year] - 4, y = 0xb6 - (z>>16)*183/1031.
-- **Regression.** Run `tools/frontend_regress.sh` after any front-end change (40 cases incl. the end of mission, all 0 px).
+- **Regression.** Run `tools/frontend_regress.sh` after any front-end change (52 cases incl. the end of mission, all 0 px).
 
 ## Hand-off: mission runtime → game loop (`src/mission.h`)
 - **Init.** `mission_init(file, year, tier, ticks)` = the loading part of mission_init 1068:aad5 (rand16 reseed, weather, player + shadow = objects 1 and 2, `199N.w`, the `.S` with its overlay). `g_mis` holds everything game_main needs: objects (`mis_obj`: class, descriptor, raw position, heading, global/brain/objective flags, slot, AI script), player start `start` (already 1500 units back) and `start_heading`, landing point, slots (`slot_obj`/`slot_name`/`slot_pos`), map waypoints, airfields, airbases, friend brains, variant, title, flags (no_score 0x8a, debrief_flag 0x8b). `mission_make_briefing()` runs entry 0 (the front end does both in `frontend_load_mission`).

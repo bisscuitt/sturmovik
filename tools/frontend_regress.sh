@@ -25,12 +25,12 @@ cmp_ref() {
     [ $stage = 1 ] && "$ROOT/tools/shotdiff.sh" "$ref" "$OUT/$name.ppm" "regress $name" >/dev/null
 }
 
-rund() { # name ref cfg picks end debrief-picks keys   (--screen debrief, RECON)
-    local name="$1" ref="$2" cfg="$3" picks="$4" end="$5" dpicks="$6" keys="$7"
+rund() { # name ref cfg picks end debrief-picks keys [mission [extra args]]   (--screen debrief)
+    local name="$1" ref="$2" cfg="$3" picks="$4" end="$5" dpicks="$6" keys="$7" mission="${8:-0}"
     [ -f "$ref" ] || { echo "$name skipped (no $ref)"; return; }
     cp "$cfg" "$OUT/t.cfg"
-    "$BIN" --data "$ROOT/su25" --screen debrief --mission 0 --headless --cfg "$OUT/t.cfg" --picks "$picks" \
-        --end "$end" --debrief-picks "$dpicks" --keys "$keys" --shot "$OUT/$name.ppm" >/dev/null 2>&1
+    "$BIN" --data "$ROOT/su25" --screen debrief --mission "$mission" --headless --cfg "$OUT/t.cfg" --picks "$picks" \
+        --end "$end" --debrief-picks "$dpicks" --keys "$keys" --shot "$OUT/$name.ppm" "${@:9}" >/dev/null 2>&1
     cmp_ref "$name" "$ref"
 }
 
@@ -102,4 +102,23 @@ G="$Z13,0,0,1,18"    # hangar near WeiBwasser, ejected in the air
 rund g08_chute_p1   "$D/g08_outcome_p1.png"       "$J" "$G" chute "1" "Enter"
 rund g09_chute_p2   "$D/g09_outcome_p2.png"       "$J" "$G" chute "1" "Enter,PgDn"
 rund g09_chute_p3   "$D/g09_outcome_p3.png"       "$J" "$G" chute "1" "Enter,PgDn,PgDn"
+# Success path: captured with build/re/SU25_SCORE10K.EXE (mission_debrief's raw score forced to
+# 10000, see README.txt) and mirrored here with --raw-score 10000. Lt. Colonel (tier 3): RECON 1991
+# 10000/2 (wrong base) *5/5 *80% = 4000, SHIP 1993 *130% = 6500 -> Soviet Hero's medal.
+L="$D/ltcol91.cfg"; L3="$D/ltcol93.cfg"; K="--raw-score 10000"
+H2="$Z13,0,0,1,16"   # hangar near Altdobern
+rund s06_brag       "$D/s06_brag.png"             "$L" "$H2" ctrlq "1" ""                       0 $K
+rund s07_promo_medal "$D/s07_promotion_offer.png" "$L" "$H2" ctrlq "1" "Enter"                  0 $K
+rund s08_success_p1 "$D/s08_outcome_p1.png"       "$L" "$H2" ctrlq "1" "Enter,y"                0 $K
+rund s09_success_p2 "$D/s09_outcome_p2.png"       "$L" "$H2" ctrlq "1" "Enter,y,PgDn"           0 $K
+rund s10_success_p3 "$D/s10_outcome_p3.png"       "$L" "$H2" ctrlq "1" "Enter,y,PgDn,PgDn"      0 $K
+rund s11_missions   "$D/s11_after_return.png"     "$L" "$H2" ctrlq "1" "Enter,y,PgDn,PgDn,Enter" 0 $K
+Z11="0,0,0,0,0,0,0,0,0,0,0"   # 1993.w has 4 trucks: 11 calls before the first pick
+SH="$Z11,0,0,0"      # SHIP (0x8b): airbases 0/0, variant 0
+rund q07_square     "$D/q07_square.png"           "$L3" "$SH" ctrlq "1" ""                      29 $K
+rund q08_offer      "$D/q08_promotion_offer.png"  "$L3" "$SH" ctrlq "1" "Enter"                 29 $K
+rund q09_ship_p1    "$D/q09_outcome_p1.png"       "$L3" "$SH" ctrlq "1" "Enter,n"               29 $K
+rund q10_ship_p2    "$D/q10_outcome_p2.png"       "$L3" "$SH" ctrlq "1" "Enter,n,PgDn"          29 $K
+rund q11_ship_p3    "$D/q11_outcome_p3.png"       "$L3" "$SH" ctrlq "1" "Enter,n,PgDn,PgDn"     29 $K
+rund q12_missions93 "$D/q12_after_return.png"     "$L3" "$SH" ctrlq "1" "Enter,n,PgDn,PgDn,Enter" 29 $K
 exit $fail
