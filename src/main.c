@@ -15,6 +15,7 @@
 #include "view.h"
 
 int missiontool_main(int argc, char **argv); /* missiontool.c */
+int soundtool_main(int argc, char **argv);   /* soundtool.c */
 bool missiontool_debrief(const char *end, const char *hooks, int fate, const char *dpicks, int raw);
 
 static framebuffer g_fb;
@@ -37,7 +38,8 @@ static void usage(void)
             "           the test EXE build/re/SU25_SCORE10K.EXE does with 10000)\n"
             "       sturmovik --overlay-test | --mission-dump FILE.S   mission runtime checks (missiontool.c)\n"
             "       sturmovik --view [--help]   3D world viewer (see view.c)\n"
-            "       sturmovik --fly | --fly-script FILE   flight-model dev mode (see view.c)\n");
+            "       sturmovik --fly | --fly-script FILE   flight-model dev mode (see view.c)\n"
+            "       sturmovik --play-song [NAME] | --sfx ID[,A,B] [--wav OUT.wav] [--device adlib|pc]   (soundtool.c)\n");
 }
 
 int main(int argc, char **argv)
@@ -53,6 +55,8 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--view") || !strcmp(argv[i], "--fly") || !strcmp(argv[i], "--fly-script")) return view_main(argc, argv);
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--overlay-test") || !strcmp(argv[i], "--mission-dump")) return missiontool_main(argc, argv);
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--play-song") || !strcmp(argv[i], "--sfx")) return soundtool_main(argc, argv);
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
         else if (!strcmp(argv[i], "--headless")) headless = true;
