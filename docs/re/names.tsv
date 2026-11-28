@@ -74,18 +74,18 @@
 1068:39a5	explosion_end	deactivate; optionally start smoke emitter (9d23)
 1068:39fd	explosions_update	per-frame expiry of explosions vs clock DS:e67f
 1068:4234	world_create_object	create object from class/template (wraps 1ec0:4a8e/4afe/4c02/4c3c), schedules its brain
-1068:4336	maybe_ai_init_brain	init brain block for new AI object
+1068:4336	maybe_ai_init_brain	fill a brain template: class, object, hp, flags 0x10, rounds, +0x12 = rand_bits(4) timer, no script, timeout 0xffff
 1068:4478	ai_sched_commit	re-link rescheduled brains into wake list DS:e345
-1068:454a	ai_wake_object	put object brain in wake list now (called from renderer/proximity)
+1068:454a	ai_wake_object	renderer (1ec0:42ff/6dfc) for every queued object of the main world: wake = 0, last think = now, to the front of DS:e345
 1068:4634	ai_scheduler_tick	per-frame: pop all brains whose wake time<=clock, ai_load_state, think (472a), store, reschedule
-1068:472a	ai_think	per-object AI step (calls 51e0 behaviour, 6d20 movement); asm-only
+1068:472a	ai_think	per-object AI step: dt DS:b462, switch on state 0..0x16 (table 4ff2), weapon engagement 6d20 when DS:0e38[state]&1, event to 51e0, wake = now + DS:b464 (docs/re/ai.md); asm-only
 1068:5104	ai_set_wake_delay	set brain wake time = now + n
-1068:516c	ai_kill_object	remove/destroy AI object from schedule
-1068:51e0	ai_behaviour	big AI state machine (decompile garbled)
-1068:5b28	ai_set_goal_pos	set destination/goal position for AI (copies 12-byte xyz)
+1068:516c	ai_kill_object	(delay, event, brain) far: load, ai_behaviour(event), store, wake = now + delay and re-queue (5150) or deactivate (736e); event 4 hit, 5 destroyed
+1068:51e0	ai_behaviour	events 0 timeout 1 arrived 2/3 engagement on/off 4 hit 5 destroyed (-> wreck 7) 6 out of ammo (-> airfield landing script): per-object script interpreter (5c46..) and the default behaviour (5322)
+1068:5b28	ai_set_goal_pos	pack a goal: DS:e398 = x hi16, e39a = (y>>12) byte, e39b = z hi16; octant e3a2; clears arrived
 1068:6ab6	weapon_can_lock	seeker/lock test weapon def vs target (aspect, range, jammers)
-1068:6d20	ai_vehicle_move	AI movement/steering per tick
-1068:73c0	maybe_update_threat_counters	threat/detection bookkeeping DS:e61f..e635
+1068:6d20	ai_engage	(was ai_vehicle_move) weapon engagement of a brain: search 66b2, track/lock 6a80, fire launch_weapon 2334 with lead 714c, reload; threat counters af2c/af62/afad
+1068:73c0	clamp_to_zone	clamp a position (x/z hi words) into the mission rectangle DS:e61f/e625/e62b/e633
 1068:7494	mission_briefing	call mission code hook +0 to generate briefing text (0x578 buf), show text box 2f5e:0126
 1068:7529	mission_debrief	end-of-mission: evaluate result DS:e3a3, funeral (2f5e:10d4) if dead, debrief/pravda/medal screens
 1068:762a	mission_notify_kill	if object is in mission target table DS:e386[5], call mission code hook +2(index)
@@ -127,9 +127,9 @@
 1068:9dc4	smoke_emitters_update	emit puff every 3 s until expiry
 1068:9e16	maybe_shadow_pool_init	5 objects model 0xa4a2 at DS:b6ae
 1068:9e9e	maybe_activate_near_camera	scan world objects near camera xz, wake their AI (454a)
-1068:a0f8	player_detected_test	is player visible/detected by enemies
-1068:a13f	player_detection_update	every 2s: detection state DS:e60b/e614, last known pos DS:e619
-1068:a360	enemy_intercept_dispatch	periodically scramble/vector enemy fighters to player (difficulty caps DS:1e24)
+1068:a0f8	player_detected_test	object inside the mission rectangle DS:e61f..e635 (hi words)
+1068:a13f	player_detection_update	every 2 s: DS:e60a = player in the zone; illumination/lock on the player -> DS:e64b/e654 + last known pos DS:e659; attackers recalled when lost
+1068:a360	enemy_intercept_dispatch	every DS:1dde[tier] s while DS:e64b: send the nearest enemy patrol flyer (state 6) at the player, or reuse a dead aircraft at an airfield (917b); cap DS:1de4[year*5+tier]
 1068:a759	projectile_detonate	impact damage to objects/player (d901), kill scoring, sounds
 1068:aa92	pick_weather	if DS:1df3: weather DS:e669 = #entries of DS:1df4 {3,4,5,6,7} below rand_bits(3); clears DS:1df3 (Pravda and briefing use it)
 1068:aad5	mission_init	seed RNG, reset mission state, create world, load world+mission, fuel/time params from DS:1dfa table
@@ -1217,7 +1217,7 @@ DS:e7e0	g_damage	[0x1e] damage bytes (zeroed by d884); e7e6 > 1 kills the instru
 1068:a2fe	enemy_killed_alert	an enemy was destroyed: alert DS:e62a += 20, maybe player detected (rand8 < DS:1dd8[tier]) at the impact point
 1068:aebd	brain_weapon_def	class +0xc + 2 * (brain +0x10 & 0xff): the brain's weapon definition
 1068:aedc	threat_missile_add	launch_weapon: a missile at the player raises DS:e673[seeker]
-1068:af2c	threat_lock_add	ai_vehicle_move: brain targets the player in state 2/3 -> DS:e66b[seeker]++
+1068:af2c	threat_lock_add	ai_engage 6d20: brain targets the player in state 2/3 -> DS:e66b[seeker]++
 1068:af62	threat_lock_remove	DS:e66b[seeker]-- (also from maybe_score_ground_kill)
 1068:afad	threat_illuminate	DS:e64c[def byte 0] = 1, DS:b6b6[...] = clock_sec + 3
 1068:afea	threat_check_rwr_damage	DS:e7f8 (damage byte 0x18) set: all threat counters cleared
@@ -1247,3 +1247,59 @@ DS:1d74	k_wreck_class	class given to destroyed objects (maybe_score_ground_kill)
 DS:1e32	k_wreck_models	{model, wreck model} pairs, 0-terminated; default wreck 0x52c6
 DS:0dce	k_explosion_small_pattern	word[5] fill pattern by age (high byte of the colour word, colour 7)
 DS:0e00	k_explosion_big_pattern	word[5] fill pattern by age (colours 8/7)
+1068:43b8	ai_sched_remove	unlink a brain from the wake list DS:e345
+1068:443e	ai_sched_resort	sorted re-insert of the whole wake list after loading (DS:0e4f = 1)
+1068:5150	ai_sched_requeue	43b8 + sched_insert into DS:e345
+1068:5a3c	ai_patrol_legs	random patrol legs (rand_bits(2)): 10000 units N/S, E/W or diagonal, clamped to the zone
+1068:5ae4	ai_goal_get	unpack the goal DS:e398..e39c into x, y, z
+1068:5b9e	ai_alt_goal_get	unpack the alternate goal DS:e39d..e3a1
+1068:5be2	ai_alt_goal_set	pack the alternate goal
+1068:5c46	ai_script_byte	next script byte es=DS:e38e : DS:e390++
+1068:5c5e	ai_script_word	
+1068:5c80	ai_script_u24	3 bytes -> raw (<<8)
+1068:5cbc	ai_goal_passed	goal octant in (e3a2, +1, +2): arrived
+1068:5cfa	ai_goal_octant	octant 0..7 of the goal around the object
+1068:5e0a	ai_wreck_fall	state 7 motion: aeroplanes nose down + roll, helicopters spin
+1068:5ee0	ai_steer_to	turn toward a point, bank, pitch (cruise altitude / pitch_between), move
+1068:6078	ai_weave_flip	DS:e39a ^= 1, next flip clock_sec + 3
+1068:608e	ai_weave	state 0xc
+1068:60fa	ai_speed_max	6192(e349)
+1068:610a	ai_speed_slow	6192(e34d)
+1068:611a	ai_speed_match	match the followed aircraft (brain +0x1b)
+1068:6192	ai_speed_approach	speed DS:e392 toward v<<8 at e34f*dt
+1068:6256	ai_move	pos += speed*dt along yaw/pitch (2d2c:000c)
+1068:626e	ai_pitch_approach	(rate, target) pitch, clamped to +-30 deg
+1068:62c4	ai_roll_approach	(rate, target)
+1068:63b4	ai_terrain_follow	unscripted flyers below 0x500 units or the cruise altitude climb over 2e1c obstacle heights
+1068:6442	ai_pick_altitude	pitch target in DS:e398 for the dogfight manoeuvres (random)
+1068:6588	ai_heli_nose	helicopters: DS:e396 = -speed*120 / (e349<<8)
+1068:65c6	ai_nose_remove	
+1068:65e4	ai_nose_apply	
+1068:6600	ai_site_turn	state 1: turn toward the target while engaged
+1068:66b2	ai_search_target	sensor search of the current target or the nearest friendly brain (DS:e353): range, gain, signature, jammers, chaff/flares, tier, cone, alertness DS:e66a, line of sight
+1068:6a80	ai_can_lock	weapon_can_lock(1, target, self, current weapon)
+1068:714c	ai_lead_heading	heading with lead on the player (def +0x2a & 8)
+1068:722a	ai_delay_min	DS:b464 = min(DS:b464, n)
+1068:7240	ai_dist_to	Manhattan units to an object (+ follow offset), 0xffff if far
+1068:72fc	ai_dist_to_goal	
+1068:733c	ai_turn_step	e347 * dt >> 8
+1068:7352	ai_move_dist	dt * speed >> 8
+1068:736e	ai_deactivate	lock lost (af62), brain target 0, object flag 1 off
+1068:7438	ai_dist_xz	Manhattan from the working object
+1068:7474	ai_is_viewed	the object is DS:011a and the view is 7/8
+1068:7b69	nearest_airfield	(pos, spawn) nearest DS:e468 record by runway box distance; spawn skips those within 0xfa000 of the player
+1068:7ff4	script_add24	3-byte field += value (scen_resolve_script)
+1068:803a	script_set_goto	op 2 with x/y/z (scen_resolve_script)
+DS:b462	g_ai_dt	ai_think: clock - brain last think
+DS:b464	g_ai_delay	seconds to the next think
+DS:b6b4	g_ai_next_intercept	clock_sec of the next enemy_intercept_dispatch
+DS:b6be	g_ai_next_detect	clock_sec of the next player_detection_update
+DS:e347	g_ai_perf	class performance words: turn, max/cruise/slow speed, accel, cruise altitude
+DS:e35f	g_ai_enemy_think	1; stream command 0x89 clears it (enemy brains frozen)
+DS:e360	g_ai_obj	working copy of the object header (0x18)
+DS:e64b	g_ai_alert	enemies alerted (intercepts dispatched)
+DS:e654	g_ai_tracked	player currently tracked by a sensor
+DS:e659	g_ai_last_pos	last known player position (12 bytes)
+DS:e66a	g_ai_alertness	search success bias; +1 per tracked detection, +20 per failed roll / enemy loss
+DS:0e38	g_ai_state_flags	byte[0x17] per state: 1 weapons active, 4 can lead riders
+DS:0e4f	g_ai_sorted_insert	0 while loading (prepend), 1 sorted

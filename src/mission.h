@@ -47,8 +47,9 @@ typedef struct {
     int8_t slot;           /* attr 0x86, -1 if none */
     int16_t group;         /* populated group (1068:8fa5 group_begin), -1 if none */
     uint8_t wake;          /* brain +0xa: rand_bits(4) from world_create_object */
-    uint16_t script_len;   /* attr 0x89: per-object AI script (raw; 1068:8074 resolves slot refs) */
-    const uint8_t *script;
+    uint8_t brain_r12;     /* brain +0x12 (weapon timer): rand_bits(4) of maybe_ai_init_brain 4336 */
+    uint16_t script_len;   /* attr 0x89: per-object AI script, slot references resolved (1068:8074) */
+    const uint8_t *script; /* points into g_mis.scripts */
 } mis_obj;
 
 typedef struct {
@@ -101,6 +102,9 @@ typedef struct {
     mis_obj *obj;
     int nobj, capobj;
     int ngroups;
+    /* resolved 0x89 scripts (storage for mis_obj.script) */
+    uint8_t *scripts;
+    int scripts_len, scripts_cap;
     /* overlay */
     uint8_t *blob;         /* DS:0e80 */
     int blob_len;

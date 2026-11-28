@@ -70,6 +70,8 @@ void weapons_threat_illuminate(uint16_t def);
 /* spawn_explosion 1068:389f (big: 1 = missile/bomb fireball, 0 = small flash; smoke: a smoke
  * emitter starts when it ends) */
 void weapons_explosion(const int32_t pos[3], bool smoke, bool big);
+/* spawn_smoke_puff 1068:99ce (pos, kind): smoke trails of the AI wrecks (state 7: 1, state 0x16: 2) */
+void weapons_puff(const int32_t pos[3], int type);
 /* crater/rubble at x,z (maybe_effect_spawn 38bf:036d) */
 void weapons_crater(int32_t x, int32_t z);
 /* maybe_score_ground_kill 1068:b02b: the object becomes its wreck (DS:1df2 {model, wreck} pairs,

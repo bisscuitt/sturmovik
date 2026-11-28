@@ -62,6 +62,9 @@ void render_set_detail(int detail);
 uint16_t render_cull_dist(uint16_t desc);
 uint16_t render_lod_dist(uint16_t desc);
 
+/* called for every object queued for drawing (the original wakes its AI brain there:
+ * 1ec0:42ff / 6dfc -> ai_wake_object 1068:454a); NULL = none */
+extern void (*g_render_drawn)(const robj *o);
 /* Gameplay hooks (weapons.c), all optional:
  *   predraw  before an object is drawn (the model pre-draw hooks: flare 1068:95de, smoke 9c17)
  *   face_cb  type-4 faces: far callback offset `fn` at screen x, y (EXPLOSIO 1068:3c27)

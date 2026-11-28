@@ -1,6 +1,7 @@
 /* Mission runtime (see mission.h). */
 #include "mission.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +38,66 @@ static int object_type(uint8_t type, uint16_t *cls, uint16_t *desc)
     if (kind == 0) *cls = p;
     else if (kind == 1) *desc = p;
     return kind;
+}
+
+/* ---------------- scen_resolve_script 1068:8074 (attr 0x89) ----------------
+ * Rewrites the slot references of a per-object AI script in place: 0xf3..0xf7 -> op 0x0b at slot n
+ * x/z, 0xf8..0xfc -> op 2 at slot n x/0/z, 0xfd -> op 2 at the previous object, op 0x15 slot n ->
+ * the slot's object id (the original stores its brain pointer). */
+
+static void res_put24(uint8_t *p, int32_t v) /* FUN_1068_7ff4: the field (bits 8..31) += v */
+{
+    int32_t f = (int32_t)((uint32_t)p[0] << 8 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 24);
+    f = (int32_t)((uint32_t)f + (uint32_t)v);
+    p[0] = (uint8_t)((uint32_t)f >> 8), p[1] = (uint8_t)((uint32_t)f >> 16), p[2] = (uint8_t)((uint32_t)f >> 24);
+}
+
+static void scen_resolve_script(uint8_t *s, int len, const int32_t slot_pos[][3], const uint16_t *slot_obj,
+                       const int32_t prev[3])
+{
+    int i = 0;
+    while (i < len) {
+        i += 2;
+        if (i >= len) break;
+        unsigned op = s[i];
+        if (op == 0 || op == 0x16 || (op >= 9 && op <= 0xb) || op == 0xf1 || op == 0xf2 || op == 0xfe || op == 0xff) {
+            i += 1;
+        } else if (op == 2) {
+            i += 10;
+        } else if (op == 0x15) {
+            if (i + 3 <= len) {
+                unsigned n = (unsigned)(s[i + 1] | s[i + 2] << 8);
+                uint16_t o = n < MIS_SLOTS ? slot_obj[n] : 0;
+                s[i + 1] = (uint8_t)o, s[i + 2] = (uint8_t)(o >> 8);
+            }
+            i += 9;
+        } else if (op == 0xee || op == 0xf0) {
+            i += 3;
+        } else if (op == 0xef) {
+            i++;
+            while (i < len && s[i - 1] != 0) i++;
+        } else if (op == 0xfd || (op >= 0xf8 && op <= 0xfc)) {
+            int32_t x = op == 0xfd ? prev[0] : slot_pos[op - 0xf8][0];
+            int32_t y = op == 0xfd ? prev[1] : 0;
+            int32_t z = op == 0xfd ? prev[2] : slot_pos[op - 0xf8][2];
+            if (i + 10 <= len) {
+                s[i] = 2;
+                res_put24(s + i + 1, x);
+                res_put24(s + i + 4, y);
+                res_put24(s + i + 7, z);
+            }
+            i += 10;
+        } else if (op >= 0xf3 && op <= 0xf7) {
+            int n = (int)op - 0xf3;
+            if (i + 7 <= len) {
+                s[i] = 0xb;
+                res_put24(s + i + 1, slot_pos[n][0]);
+                res_put24(s + i + 4, slot_pos[n][2]);
+            }
+            i += 7;
+        }
+        /* other ops (1, 3..8, 0xc..0x14, 0x17..0xed) are not skipped by the original either */
+    }
 }
 
 /* ---------------- the scenario stream reader (1068:8d66/8d78/8d89) ---------------- */
@@ -110,11 +171,11 @@ static uint16_t create_class_object(uint8_t type, uint16_t cls, const int32_t p[
     mis_obj *o = mission_obj(id);
     if (ds8(cls + 0x16) & 4) {
         o->brain = true;
-        rng_bits(4); /* brain +0x12 */
+        o->brain_r12 = (uint8_t)rng_bits(4); /* brain +0x12 */
     }
     if (sched) o->wake = (uint8_t)rng_bits(4);
-    /* ai_kill_object(0, 0, brain) then runs ai_behaviour 1068:51e0 once for scheduled brains;
-     * whether that consumes random numbers is not traced yet (docs/re/subsystems.md sec. 5) */
+    /* ai_kill_object(0, 0, brain) then runs ai_behaviour 1068:51e0 once for scheduled brains: done
+     * by ai_init (src/ai.c); it draws no random numbers (docs/re/ai.md) */
     return id;
 }
 
@@ -376,9 +437,24 @@ static bool load_scenario_file(bool keep_blob, bool keep_tables, const char *nam
             if (a == 0x8b) { f8b = true; continue; }
             if (a == 0x86) { slot = (uint16_t)rd8(&r); continue; }
             if (a == 0x88) { nm = (uint16_t)rd8(&r); continue; }
-            if (a == 0x89) {
+            if (a == 0x89) { /* resolved at once by scen_resolve_script 1068:8074 */
                 script_len = (uint16_t)rd16(&r);
-                script = d + r.p;
+                if (r.p + script_len > r.n) return fail(name, "truncated script", at);
+                if (m->scripts_len + script_len > m->scripts_cap) {
+                    m->scripts_cap = (m->scripts_len + script_len) * 2 + 256;
+                    ptrdiff_t *at = calloc((size_t)m->nobj + 1, sizeof *at);
+                    for (int i = 0; i < m->nobj; i++) /* rebase the earlier objects' pointers */
+                        at[i] = m->obj[i].script ? m->obj[i].script - m->scripts : -1;
+                    m->scripts = realloc(m->scripts, (size_t)m->scripts_cap);
+                    for (int i = 0; i < m->nobj; i++)
+                        if (at[i] >= 0) m->obj[i].script = m->scripts + at[i];
+                    free(at);
+                }
+                uint8_t *sc = m->scripts + m->scripts_len;
+                memcpy(sc, d + r.p, script_len);
+                scen_resolve_script(sc, script_len, (const int32_t(*)[3])m->slot_pos, m->slot_obj, m->prev);
+                m->scripts_len += script_len;
+                script = sc;
                 r.p += script_len;
                 continue;
             }
@@ -507,6 +583,7 @@ void mission_free(void)
     free(m->names);
     free(m->obj);
     free(m->blob);
+    free(m->scripts);
     overlay_destroy(m->code);
     for (int i = 0; i < 2; i++) {
         free(g_files[i]);
