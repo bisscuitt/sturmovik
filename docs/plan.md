@@ -40,7 +40,7 @@ Front end (`src/gfx.c`, `text.c`, `input.c`, `rng.c`, `career.c`, `mission.c`, `
   (`--screen debrief`); success path (brag, square, medal, promotion) captured with a test EXE that forces
   the raw score (`build/re/SU25_SCORE10K.EXE`) and mirrored with `--raw-score`; 28 more cases, all 0 px
 - [x] mission runtime (`feature/mission-runtime`): `src/mission.c` ports load_scenario_file 1068:81d2 (one
-  placement for the front end and the renderer), `src/overlay.c` runs the mission code blobs (briefing text,
+  placement for the front end and the renderer), `src/overlay.c` runs the mission code blobs on the shared 8086 core `src/x86.c` (briefing text,
   kill/event hooks, debrief score), evaluate_mission_end / score_mission / medals, apply_loadout
 
 3D renderer (`feature/renderer`): `src/exe.c` (EXEPACK unpack of the user's SU25.EXE), `fixmath.c`, `model.c` (PNT + EXE faces/trees via descriptors), `world.c` (the renderer's view of the mission loader's objects), `render.c` (render_view: camera, frustum, grid, LOD, sort, horizon), `render_obj.c` (draw_object: shift-table/CSD vertex transform, side cache, draw tree, clip, primitives), `raster.c` (2D primitives, emulator-verified byte-identical to the original), `view.c` (`sturmovik --view`: headless `--shot` or fly-cam).
@@ -69,7 +69,7 @@ Higher resolution and widescreen via an optional GL renderer, remappable control
 
 ## Hand-off: front end → gameplay/renderer
 - **Map positions.** Positions are file units <<8 (raw). The map uses pos>>16: x = (x>>16)*211/1031 + {3,98,61}[year] - 4, y = 0xb6 - (z>>16)*183/1031.
-- **Regression.** Run `tools/frontend_regress.sh` after any front-end change (52 cases incl. the end of mission, all 0 px).
+- **Regression.** Run `tests/run_all.sh` (everything) or `tools/frontend_regress.sh` after any front-end change (52 cases incl. the end of mission, all 0 px).
 
 ## Hand-off: mission runtime → game loop (`src/mission.h`)
 - **Init.** `mission_init(file, year, tier, ticks)` = the loading part of mission_init 1068:aad5 (rand16 reseed, weather, player + shadow = objects 1 and 2, `199N.w`, the `.S` with its overlay). `g_mis` holds everything game_main needs: objects (`mis_obj`: class, descriptor, raw position, heading, global/brain/objective flags, slot, AI script), player start `start` (already 1500 units back) and `start_heading`, landing point, slots (`slot_obj`/`slot_name`/`slot_pos`), map waypoints, airfields, airbases, friend brains, variant, title, flags (no_score 0x8a, debrief_flag 0x8b). `mission_make_briefing()` runs entry 0 (the front end does both in `frontend_load_mission`).
@@ -110,3 +110,9 @@ Higher resolution and widescreen via an optional GL renderer, remappable control
 - **Player crash.** `game_player_crash`/the FM crash call `ai_player_crash_begin(smoke, speed)` (speed 0 after an FM crash, 2e81:01ed); `player_wreck_update` calls `ai_player_wreck_update` and winds FM +0x1a8.
 - **Testing.** `SU_AI_TRACE=N` dumps every brain each N frames (`ai: f ... obj ... st .. eng ..`); `tests/ai/run.sh` (PY = unicorn python) compares the math, `ai_think` on random scenes and whole scheduler/detection/intercept runs with the original; `tests/ai/run.sh fly` runs headless flights (SAM sites lock and launch at the player; the CONVOY trucks drive and the airfields' aircraft take off and patrol). The AI draws random numbers in flight like the original, so RNG-dependent expectations (e.g. tests/weapons/strike.sh player_hits) shift when AI behaviour changes.
 - **Open.** The aircraft shadow pool of 9e9e and the blinking lights/rotating radar 38bf:016e are not ported; the DS:0e4f/garbage-template quirks are kept or documented in docs/re/ai.md.
+
+## Housekeeping (`chore/housekeeping`)
+- **One 8086 core.** `src/overlay.c` no longer has its own decoder: it runs the mission overlays on `src/x86.c` (same core as the sound drivers). x86.c gained three optional hooks (`memchk` to refuse accesses -> error 5, `opcount` histogram, `trace`); overlay.c uses them for its strict memory map, the `--overlay-test` opcode coverage and `overlay_set_trace`. Unknown opcodes still stop the run (x86 error 1). Verified: `--overlay-test -v` output byte-identical to before (31 missions, 53 briefings, debrief expectations), `tests/sound/compare.sh` identical, `tools/frontend_regress.sh` 52/52 at 0 px. Test shims that compile `overlay.c` (tests/ai, tests/collide) now also link `x86.c`.
+- **One test runner.** `tests/run_all.sh [--quick] [--no-build] [--only a,b] [--list]` builds with cmake and runs frontend, game, inflight, hud, cockpit, pad, strike, ai-fly and (with unicorn and `build/re/SU25_UNP.EXE`) fm, collide, sound, weapons, ai; prints a PASS/FAIL/SKIP table, exit 1 on any failure. `--quick` skips cockpit (~100 s). Logs: `build/test-logs/`.
+- **Python.** Every script that needs it sources `tests/pyenv.sh`: `$PY` (alias `$PYTHON`), else `.venv/bin/python`, else `python3`. `tools/setup-test-env.sh` creates the git-ignored `.venv` from `tests/requirements.txt` (unicorn 2.1.4, pillow 10.2.0).
+- **Warnings.** `-Wall -Wextra` build of src/ is clean (the one text.c format-overflow fixed); `cmake -DSTURMOVIK_WERROR=ON` makes warnings errors (CI).

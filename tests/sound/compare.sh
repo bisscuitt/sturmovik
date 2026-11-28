@@ -8,7 +8,7 @@ MAIN=${SU25_MAIN:-$ROOT}
 A=${SU25_ASSETS:-$MAIN/build/assets}
 DATA=${SU25_DATA:-$MAIN/su25}
 BIN=${SU25_BIN:-$ROOT/build/cmake/sturmovik}
-PY=${PYTHON:-python3}
+. "$ROOT/tests/pyenv.sh"
 OUT=${1:-$(mktemp -d)}
 mkdir -p "$OUT"
 fail=0

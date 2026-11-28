@@ -14,6 +14,8 @@ The engine is new code. **It needs your original game files**: put the original 
 | `tools/frontend_regress.sh` | replays scripted front-end runs and compares each frame with DOSBox captures |
 | `tools/ghidra/` | Ghidra headless scripts (`SetDS.py`, `ExportDecomp.py`) |
 | `tools/spectrogram.py` | waveform/spectrogram PNG of rendered WAVs |
+| `tests/run_all.sh` | builds and runs every test suite (see "Running the tests") |
+| `tools/setup-test-env.sh` | creates `.venv` with the test requirements (unicorn, pillow) |
 | `tests/sound/` | unicorn reference trace of the original sound drivers, write-stream comparison |
 | `third_party/nuked-opl3/` | Nuked OPL3 by Nuke.YKT, **LGPL-2.1+** (YM3812/OPL2 emulation for the AdLib music) |
 | `docs/` | plan, format specs, RE notes |
@@ -43,6 +45,15 @@ Sound: the original `ADLDRIVE.DRV` / `IBMDRIVE.DRV` code from your archives runs
 Without `--wav` they play through the default audio device. The vendored Nuked OPL3 is LGPL-2.1-or-later (see `third_party/nuked-opl3/LICENSE`); everything else is project code.
 
 Pilots are saved to `$XDG_CONFIG_HOME/sturmovik/su25.cfg` (`--cfg FILE` to override); the files in `su25/` are never written.
+
+## Running the tests
+```sh
+tools/setup-test-env.sh        # once: .venv with unicorn + pillow (tests/requirements.txt); optional
+tests/run_all.sh               # cmake build, then every suite, PASS/FAIL table, non-zero exit on failure
+tests/run_all.sh --quick       # skip the slow suites (cockpit, ~100 s)
+tests/run_all.sh --only fm,ai  # chosen suites (--list shows them)
+```
+The suites compare the port with DOSBox captures of the original (`build/shots`, `build/dosbox-*`) and with the original code run under unicorn, so they need your game data in `su25/`, `build/assets` (`ealib.py extract`) and `build/re/SU25_UNP.EXE` (`unexepack.py`); the emulator suites (fm, collide, sound, weapons, ai) are skipped without unicorn. All Python-using scripts honour `PY` (alias `PYTHON`), defaulting to `.venv/bin/python` if it exists, else `python3`. Per-suite logs go to `build/test-logs/`. For CI, configure with `cmake -DSTURMOVIK_WERROR=ON` to make compiler warnings errors.
 
 ## Controls
 Run `./build/cmake/sturmovik --data su25` and the game starts at the pilot roster. Menus show their keys on screen; in flight, **F12** shows this table over the paused game.
