@@ -203,6 +203,20 @@ void weapons_world_built(game_t *g)
     for (int i = 0; i < NDECOY; i++) D[i].obj = W.decoy_h[i];
 }
 
+/* maybe_init_mission_stats 1068:ad42: seeker effectiveness DS:e650[4] (player) / e655[4] (enemy)
+ * from the far table 3bb2 by year and time of day: ((s8 << 7) + 0x3200) / 100 */
+void wpn_seeker_eff(int year, int tod, uint8_t eff_p[4], uint8_t eff_e[4])
+{
+    uint32_t t = exe_lin(0x3bb2, (u16)(year * 15 + tod * 3));
+    for (int k = 0; k < 2; k++) {
+        uint32_t a = t + (k ? 0 : 0x2d);
+        uint8_t v[3];
+        for (int j = 0; j < 3; j++) v[j] = (uint8_t)(s16)((s16)((u16)((s16)(int8_t)exe_u8(a + (u32)j) << 7) + 0x3200) / 100);
+        uint8_t *e = k ? eff_e : eff_p;
+        e[0] = v[1], e[1] = v[0], e[2] = v[2], e[3] = v[0];
+    }
+}
+
 void weapons_mission_start(game_t *g)
 {
     W.g = g;
@@ -235,18 +249,17 @@ void weapons_mission_start(game_t *g)
     g_live_projectiles = 0;
     g->target = g->target_prev = 0;
     g->jammer_a = g->jammer_b = 0;
-    /* maybe_init_mission_stats ad42: seeker effectiveness from the far table 3bb2 by year and
-     * time of day: ((s8 << 7) + 0x3200) / 100 */
-    uint32_t t = exe_lin(0x3bb2, (u16)(g->year * 15 + g->tod * 3));
-    for (int k = 0; k < 2; k++) {
-        uint32_t a = t + (k ? 0 : 0x2d);
-        uint8_t v[3];
-        for (int j = 0; j < 3; j++) v[j] = (uint8_t)(s16)((s16)((u16)((s16)(int8_t)exe_u8(a + (u32)j) << 7) + 0x3200) / 100);
-        uint8_t *e = k ? s_eff_enemy : s_eff_player;
-        e[0] = v[1], e[1] = v[0], e[2] = v[2], e[3] = v[0];
-    }
+    wpn_seeker_eff(g->year, g->tod, s_eff_player, s_eff_enemy);
     damage_reset(g);
     if (getenv("SU_WPN_LIST")) { /* debug: class objects near the player */
+        for (int k = 0; k < MIS_SLOTS; k++) {
+            u16 id = g_mis.slot_obj[k];
+            const mis_obj *m = mission_obj(id);
+            robj *o = id && id < g->nobjmap ? g->objmap[id] : NULL;
+            fprintf(stderr, "slot %d id %u cls %04x desc %04x robj %p at %d,%d,%d flags %04x/%04x\n", k, id, m ? m->cls : 0,
+                    m ? m->desc : 0, (void *)o, o ? o->x >> 8 : 0, o ? o->y >> 8 : 0, o ? o->z >> 8 : 0, o ? o->flags : 0,
+                    collide_flags(id));
+        }
         for (int i = 0; i < g_stores.count; i++)
             fprintf(stderr, "station %d def %04x rounds %d kind %d\n", i, g_stores.def[i], g_stores.rounds[i], g_stores.kind[i]);
         for (int i = 2; i < W.nid; i++) {
@@ -317,28 +330,28 @@ void weapons_threat_illuminate(uint16_t def) /* afad: e64c[def byte 0] = 1 for 3
 
 static int player_is(int h) { return h && h == H_player(); }
 
-/* maybe_weapon_hit_probability 1068:28f2 */
-static int hit_prob(int tgt, int launcher, u16 def)
+
+/* maybe_weapon_hit_probability 1068:28f2 (pure part; positions raw, cls = the target's class) */
+int wpn_hit_prob_core(const s32 lp[3], const s32 tp[3], u16 cls, u16 def, bool launcher_player, int tier, bool jam_a,
+                      bool jam_b, const uint8_t eff_p[4], const uint8_t eff_e[4])
 {
-    robj *t = O(tgt), *l = O(launcher);
-    if (!t || !l) return 0;
-    s32 dz = (s32)((u32)l->z - (u32)t->z), dx = (s32)((u32)l->x - (u32)t->x);
+    s32 dz = (s32)((u32)lp[2] - (u32)tp[2]), dx = (s32)((u32)lp[0] - (u32)tp[0]);
     if (dz < 0) dz = (s32)(0u - (u32)dz);
     if (dx < 0) dx = (s32)(0u - (u32)dx);
     s32 d = (s32)((u32)dz + (u32)dx) >> 8;
     u16 range = ds16((u16)(def + 9));
     if (!((u32)d < range)) return 0;
     int sk = ds8((u16)(def + 6));
-    uint8_t sig = ds8((u16)(CLS(tgt) + 6 + sk));
+    uint8_t sig = ds8((u16)(cls + 6 + sk));
     s16 a = (s16)(((s32)(s16)ds8((u16)(def + 7)) * sig) >> 6);
     u16 rem = (u16)(range - (u16)d);
     u32 l32 = ((u32)(u16)a * rem) << 2;
     s16 p = (s16)(u16)(l32 / range);
-    if (player_is(launcher)) p = (s16)(p + 100);
-    else p = (s16)(p + ds8((u16)(0xd8c + g_career.difficulty)));
-    uint8_t m = player_is(launcher) ? s_eff_player[sk & 3] : s_eff_enemy[sk & 3];
+    if (launcher_player) p = (s16)(p + 100);
+    else p = (s16)(p + ds8((u16)(0xd8c + tier)));
+    uint8_t m = launcher_player ? eff_p[sk & 3] : eff_e[sk & 3];
     p = (s16)(((s32)(s16)(m * 2) * p) >> 8);
-    if (!player_is(launcher) && ((sk == 0 && W.g->jammer_a) || (sk == 2 && W.g->jammer_b))) {
+    if (!launcher_player && ((sk == 0 && jam_a) || (sk == 2 && jam_b))) {
         s16 v = (s16)(p * 3);
         s16 sgn = v < 0 ? -1 : 0;
         p = (s16)((((v ^ sgn) - sgn) >> 2 ^ sgn) - sgn);
@@ -347,34 +360,53 @@ static int hit_prob(int tgt, int launcher, u16 def)
     return p;
 }
 
-/* weapon_can_lock 1068:6ab6 */
-static bool can_lock(bool aspect, int tgt, int launcher, u16 def)
+static int hit_prob(int tgt, int launcher, u16 def)
 {
-    robj *t = O(tgt), *l = O(launcher);
-    if (!t || !l || !(F(tgt) & 1)) return false;
+    if (!O(tgt) || !O(launcher)) return 0;
+    s32 lp[3], tp[3];
+    pos_of(launcher, lp);
+    pos_of(tgt, tp);
+    return wpn_hit_prob_core(lp, tp, CLS(tgt), def, player_is(launcher), g_career.difficulty, W.g->jammer_a,
+                             W.g->jammer_b, s_eff_player, s_eff_enemy);
+}
+
+/* weapon_can_lock 1068:6ab6 (pure part, after the target-active test) */
+bool wpn_can_lock_core(bool aspect, const s32 lp[3], const s32 tp[3], u16 cls, u16 def, bool launcher_player,
+                       bool target_player, int tier, bool jam_a, bool jam_b, const uint8_t eff_p[4], const uint8_t eff_e[4])
+{
     int sk = ds8((u16)(def + 6));
-    uint8_t sig = ds8((u16)(CLS(tgt) + 6 + sk));
-    s32 dx = (s32)((u32)l->x - (u32)t->x), dy = (s32)((u32)l->y - (u32)t->y), dz = (s32)((u32)l->z - (u32)t->z);
+    uint8_t sig = ds8((u16)(cls + 6 + sk));
+    s32 dx = (s32)((u32)lp[0] - (u32)tp[0]), dy = (s32)((u32)lp[1] - (u32)tp[1]), dz = (s32)((u32)lp[2] - (u32)tp[2]);
     if (dx < 0) dx = (s32)(0u - (u32)dx);
     if (dy < 0) dy = (s32)(0u - (u32)dy);
     if (dz < 0) dz = (s32)(0u - (u32)dz);
     s32 d = (s32)((u32)dx + (u32)dz) >> 8;
-    if (player_is(tgt)) {
-        if (g_career.difficulty >= 3) d = (s32)((u32)(d >> 2) + (u32)(d >> 1));
-        if ((sk == 0 && W.g->jammer_a) || (sk == 2 && W.g->jammer_b)) d = (s32)((u32)d << 3) / 4;
+    if (target_player) {
+        if (tier >= 3) d = (s32)((u32)(d >> 2) + (u32)(d >> 1));
+        if ((sk == 0 && jam_a) || (sk == 2 && jam_b)) d = (s32)((u32)d << 3) / 4;
     }
     u16 range = ds16((u16)(def + 9));
     if (!((u32)d < range)) return false;
     s16 a = (s16)(((s32)(s16)ds8((u16)(def + 7)) * sig) >> 6);
     u32 l32 = ((u32)(u16)a * (u16)(range - (u16)d)) << 2;
     s16 q = (s16)(u16)(l32 / range);
-    uint8_t m = player_is(launcher) ? s_eff_player[sk & 3] : s_eff_enemy[sk & 3];
+    uint8_t m = launcher_player ? eff_p[sk & 3] : eff_e[sk & 3];
     s16 p = (s16)(((s32)(s16)(m * 2) * q) >> 8);
     if (p < 0x40) return false;
     if (!aspect) return true;
     int s = ds8((u16)(def + 0xb));
     if (s == 0xff) return true;
     return (dx >> s) < dy && (dz >> s) < dy;
+}
+
+static bool can_lock(bool aspect, int tgt, int launcher, u16 def)
+{
+    if (!O(tgt) || !O(launcher) || !(F(tgt) & 1)) return false;
+    s32 lp[3], tp[3];
+    pos_of(launcher, lp);
+    pos_of(tgt, tp);
+    return wpn_can_lock_core(aspect, lp, tp, CLS(tgt), def, player_is(launcher), player_is(tgt), g_career.difficulty,
+                             W.g->jammer_a, W.g->jammer_b, s_eff_player, s_eff_enemy);
 }
 
 bool weapons_can_lock(bool aspect, uint16_t target, uint16_t launcher, uint16_t def)
@@ -388,6 +420,8 @@ int weapons_hit_probability(uint16_t target, uint16_t launcher, uint16_t def)
 }
 
 int weapons_hit_prob(void) { return s_hit_prob; }
+uint16_t weapons_flare_until(void) { return s_flare_time; }
+uint16_t weapons_chaff_until(void) { return s_chaff_time; }
 
 /* ------------------------------------------------------------------ projectiles */
 
@@ -492,24 +526,29 @@ static void lock_check(proj *p) /* FUN_1068_2a90, once a second */
     p->target = 0;
 }
 
-static void guide(proj *p) /* FUN_1068_2b61 */
+/* FUN_1068_2b61 (pure part): steer heading/pitch of a projectile at pos toward the target */
+void wpn_guide_core(int dt, u16 def, const s32 pos[3], s16 *yaw, s16 *pitch, const s32 target[3])
 {
-    robj *o = O(p->obj), *t = O(p->target);
-    s16 rate = (s16)(((s32)W.g->frame_dt * dss16((u16)(p->def + 0x18))) >> 8);
+    s16 rate = (s16)(((s32)(s16)dt * dss16((u16)(def + 0x18))) >> 8);
     if (!rate) rate = 1;
-    s32 to[3] = {0, 0, 0};
-    if (t) to[0] = t->x, to[1] = t->y, to[2] = t->z;
-    s32 lead = shl8(dss16((u16)(p->def + 0xc)));
+    s32 to[3] = {target[0], target[1], target[2]};
+    s32 lead = shl8(dss16((u16)(def + 0xc)));
     if (lead > 0 && to[1] < lead) {
-        s32 here[3] = {o->x, o->y, o->z};
-        s32 d = geom_dist_xz(to, here);
-        if (shl8(dss16((u16)(p->def + 0xe))) < d) to[1] = lead;
+        s32 d = geom_dist_xz(to, pos);
+        if (shl8(dss16((u16)(def + 0xe))) < d) to[1] = lead;
     }
-    s32 from[3] = {o->x, o->y, o->z};
     s16 h, pi;
-    geom_heading_pitch(to, from, &h, &pi);
-    o->yaw = geom_angle_approach(rate, h, o->yaw);
-    o->pitch = geom_angle_approach(rate, pi, o->pitch);
+    geom_heading_pitch(to, pos, &h, &pi);
+    *yaw = geom_angle_approach(rate, h, *yaw);
+    *pitch = geom_angle_approach(rate, pi, *pitch);
+}
+
+static void guide(proj *p)
+{
+    robj *o = O(p->obj);
+    s32 to[3] = {0, 0, 0}, pos[3] = {o->x, o->y, o->z};
+    if (p->target) pos_of(p->target, to);
+    wpn_guide_core(W.g->frame_dt, p->def, pos, &o->yaw, &o->pitch, to);
 }
 
 static void detonate(bool direct, const s32 hit[3], int obj, proj *p);

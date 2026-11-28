@@ -43,6 +43,9 @@ bool weapons_camera(game_t *g, rcamera *c, int *yaw, int *pitch, int *roll, int 
 /* the object hidden in view 8 (target cockpit), NULL otherwise */
 robj *weapons_view_hidden(game_t *g);
 int weapons_hit_prob(void);          /* DS:e6df: -1, or 0..100 for the locked target */
+/* DS:e623 / e629: clock_sec + 10 after the last flare / chaff release (AI seekers read them) */
+uint16_t weapons_flare_until(void);
+uint16_t weapons_chaff_until(void);
 
 /* ---- API for the AI (and anything else that fires at things) ---- */
 
@@ -88,5 +91,14 @@ typedef struct {
     void (*enemy_killed)(const int32_t pos[3]);
 } weapons_ai_hooks;
 extern weapons_ai_hooks g_weapons_ai;
+
+/* pure cores (tests/weapons compares them with the original under emulation) */
+int wpn_hit_prob_core(const int32_t lp[3], const int32_t tp[3], uint16_t cls, uint16_t def, bool launcher_player, int tier,
+                      bool jam_a, bool jam_b, const uint8_t eff_p[4], const uint8_t eff_e[4]);
+bool wpn_can_lock_core(bool aspect, const int32_t lp[3], const int32_t tp[3], uint16_t cls, uint16_t def,
+                       bool launcher_player, bool target_player, int tier, bool jam_a, bool jam_b, const uint8_t eff_p[4],
+                       const uint8_t eff_e[4]);
+void wpn_guide_core(int dt, uint16_t def, const int32_t pos[3], int16_t *yaw, int16_t *pitch, const int32_t target[3]);
+void wpn_seeker_eff(int year, int tod, uint8_t eff_p[4], uint8_t eff_e[4]);
 
 #endif

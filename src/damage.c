@@ -215,3 +215,17 @@ void damage_results(void)
     g_career.damage_cost = Dm.cost; /* DS:e800 */
     g_career.superior = g_damage[29]; /* DS:e7fd (the wound medal) */
 }
+
+void damage_test_set(int16_t total, uint16_t jitter_next, uint16_t wound_death)
+{
+    Dm.total = total;
+    Dm.hits = 0;
+    Dm.cost = 0;
+    Dm.jitter_next = jitter_next;
+    Dm.wound_death = wound_death;
+}
+
+void damage_test_get(int32_t out[5])
+{
+    out[0] = Dm.hits, out[1] = Dm.cost, out[2] = Dm.total, out[3] = Dm.jitter_next, out[4] = Dm.wound_death;
+}

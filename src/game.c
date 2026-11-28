@@ -1267,9 +1267,10 @@ bool game_run(framebuffer *fb)
         g->frame++;
     }
     /* end: 1068:03a4.. */
-    fprintf(stderr, "game: mission over at frame %u, clock %us: status %d, dead %d, ejected %d, pos %d,%d,%d\n", g->frame,
-            g->clock_sec, fm_status(&g->fm), g->player_dead, g->ejected, (int)(fm_x(&g->fm) >> 8),
-            (int)(fm_y(&g->fm) >> 8), (int)(fm_z(&g->fm) >> 8));
+    fprintf(stderr, "game: mission over at frame %u, clock %us: status %d, dead %d, ejected %d, pos %d,%d,%d, score %d, kills %d/%d, fate %d\n",
+            g->frame, g->clock_sec, fm_status(&g->fm), g->player_dead, g->ejected, (int)(fm_x(&g->fm) >> 8),
+            (int)(fm_y(&g->fm) >> 8), (int)(fm_z(&g->fm) >> 8), (int)g_career.mission_score, g_career.kills[0],
+            g_career.kills[1], g_career.fate);
     sound_shutdown(); /* sound_stop 2ea2:00aa, sound_shutdown 3402:00ed (1068:03b2) */
     cockpit_free();
     hud_free();

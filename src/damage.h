@@ -20,4 +20,8 @@ void damage_player_hit(game_t *g, int dmg); /* player_take_hit 1068:d901 */
 void damage_tick(game_t *g);               /* damage_effects_tick 1068:dcbf (game loop) */
 void damage_results(void);                 /* end of mission: g_career damage / cost / wounds */
 
+/* tests/weapons */
+void damage_test_set(int16_t total, uint16_t jitter_next, uint16_t wound_death);
+void damage_test_get(int32_t out[5]); /* hits, cost, total, jitter_next, wound_death */
+
 #endif
