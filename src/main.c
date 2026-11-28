@@ -5,6 +5,7 @@
 
 #include "career.h"
 #include "ealib.h"
+#include "exe.h"
 #include "frontend.h"
 #include "input.h"
 #include "pic.h"
@@ -13,19 +14,28 @@
 #include "screens.h"
 #include "view.h"
 
+int missiontool_main(int argc, char **argv); /* missiontool.c */
+bool missiontool_debrief(const char *end, const char *hooks, int fate, const char *dpicks, int raw);
+
 static framebuffer g_fb;
 
 static void usage(void)
 {
     fprintf(stderr,
             "usage: sturmovik [--data DIR] [--headless] [--shot OUT.ppm] [--pic NAME.PIC] [--seed N]\n"
-            "                 [--screen protect|roster|pravda|missions|briefing|map|weapons|frontend]\n"
+            "                 [--screen protect|roster|pravda|missions|briefing|map|weapons|frontend|debrief]\n"
             "                 [--keys K1,K2,...] [--picks N,N,...] [--cfg FILE] [--mission N] [--variant N] [--place NAME]\n"
             "  --keys   scripted key presses (headless); the frame shown when they run out is saved\n"
             "           to --shot. Tokens: a char, \"text\", Enter Esc BS Up Down Left Right PgUp PgDn\n"
             "           Home End KpMinus KpPlus Comma, *N = repeat previous N times\n"
             "  --picks  results for the game's RNG calls, in call order (reproduce a capture)\n"
             "  --cfg    su25.cfg to load/save (default $XDG_CONFIG_HOME/sturmovik/su25.cfg)\n"
+            "  --screen debrief: load the mission (--mission N, --picks), run --hooks, end the flight as\n"
+            "           --end ctrlq|eject|chute|home|crash [--fate N], then the debrief chain;\n"
+            "           --hooks k0,e69*8 = kill of slot 0 / mission event 0x45 x8; --debrief-picks re-scripts\n"
+            "           the RNG just before the debrief; --raw-score N replaces entry 3\'s result (like\n"
+            "           the test EXE build/re/SU25_SCORE10K.EXE does with 10000)\n"
+            "       sturmovik --overlay-test | --mission-dump FILE.S   mission runtime checks (missiontool.c)\n"
             "       sturmovik --view [--help]   3D world viewer (see view.c)\n");
 }
 
@@ -33,11 +43,15 @@ int main(int argc, char **argv)
 {
     const char *data = "su25", *shot = NULL, *picname = "LOAD2.PIC", *screen = NULL;
     const char *keys = NULL, *picks = NULL, *cfg = NULL, *place = NULL;
+    const char *end = "ctrlq", *hooks = NULL, *dpicks = NULL;
+    int fate = -1, raw = -1;
     int mission = -1, variant = -1;
     unsigned seed = 1;
     bool headless = false;
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--view")) return view_main(argc, argv);
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--overlay-test") || !strcmp(argv[i], "--mission-dump")) return missiontool_main(argc, argv);
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
         else if (!strcmp(argv[i], "--headless")) headless = true;
@@ -51,12 +65,19 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--place") && i + 1 < argc) place = argv[++i];
         else if (!strcmp(argv[i], "--mission") && i + 1 < argc) mission = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--variant") && i + 1 < argc) variant = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--end") && i + 1 < argc) end = argv[++i];
+        else if (!strcmp(argv[i], "--hooks") && i + 1 < argc) hooks = argv[++i];
+        else if (!strcmp(argv[i], "--fate") && i + 1 < argc) fate = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--raw-score") && i + 1 < argc) raw = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--debrief-picks") && i + 1 < argc) dpicks = argv[++i];
         else { usage(); return 2; }
     }
     if (ea_open(data) != 0) {
         fprintf(stderr, "cannot open game archives in '%s' (need original SU25.0-SU25.6)\n", data);
         return 1;
     }
+    /* the mission loader reads object classes and descriptors from the user's SU25.EXE */
+    if (exe_load(data) != 0) fprintf(stderr, "warning: cannot load %s/SU25.EXE; missions will not load\n", data);
     size_t n;
     uint8_t *pal = ea_load("palette.2", &n);
     if (!pal || n < 768) { fprintf(stderr, "palette.2 missing\n"); return 1; }
@@ -84,6 +105,7 @@ int main(int argc, char **argv)
             else if (!strcmp(screen, "map")) ok = show_mission_map(true);
             else if (!strcmp(screen, "weapons")) ok = weapons_loadout_only();
             else if (!strcmp(screen, "frontend")) ok = frontend_run() == 0;
+            else if (!strcmp(screen, "debrief")) ok = missiontool_debrief(end, hooks, fate, dpicks, raw);
             else { usage(); return 2; }
             /* headless runs whose key script ended before the screen returned exit inside
              * input_wait_key after writing the shot; here the screen returned normally */

@@ -1,5 +1,5 @@
-/* World / mission container loader (load_scenario_file 1068:81d2), see docs/formats/world.md
- * and tools/world.py. */
+/* World / mission container: a static parse of the file (for tools), and the renderer's view of
+ * the objects placed by the mission loader (mission.c), see docs/formats/world.md. */
 #include "world.h"
 
 #include <stdio.h>
@@ -8,6 +8,8 @@
 
 #include "ealib.h"
 #include "exe.h"
+#include "mission.h"
+#include "rng.h"
 
 typedef struct {
     const uint8_t *d;
@@ -40,6 +42,7 @@ static const char *cstr(rd *r)
 int wfile_load(const char *name, wfile *w)
 {
     memset(w, 0, sizeof *w);
+    snprintf(w->name, sizeof w->name, "%s", name);
     size_t n;
     w->data = ea_load(name, &n);
     if (!w->data) return -1;
@@ -174,155 +177,39 @@ uint16_t wtype_descriptor(uint8_t type, int *kind)
     return 0;
 }
 
-/* Game RNG (1ec0:8ed8..8f5e): 16-bit Galois LFSR, seed DS:0796, taps 0xb400. */
-static uint16_t g_seed;
-static unsigned rand_bits(int n) /* rand_bits 1ec0:8f08 */
-{
-    unsigned v = 0;
-    while (n--) {
-        unsigned b = g_seed & 1;
-        g_seed >>= 1;
-        if (b) g_seed ^= 0xb400;
-        v = v << 1 | b;
-    }
-    return v & 0xffff;
-}
-static int rnd(int n) /* random 1ec0:8f5e: 0..n-1 by rejection */
-{
-    if (n <= 0) return 0;
-    int bits = 1;
-    for (unsigned lim = 2; (unsigned)n > lim; lim <<= 1) bits++;
-    unsigned v;
-    do v = rand_bits(bits); while (v >= (unsigned)n);
-    return (int)v;
-}
-
-/* class record (DS): +0 descriptor, +0x12 category, +0x16 flags. world_create_object 1068:4234
- * puts class+0x16&4 objects with category < 4 on the world's global list. */
-static bool class_global(uint16_t cls)
-{
-    return (exe_u8(exe_dsa(cls) + 0x16) & 4) && exe_u8(exe_dsa(cls) + 0x12) < 4;
-}
-
 static void push(wscene *sc, wobj o)
 {
     if (sc->n == sc->cap) sc->o = realloc(sc->o, (size_t)(sc->cap = sc->cap ? sc->cap * 2 : 256) * sizeof *sc->o);
     sc->o[sc->n++] = o;
 }
 
-static void add(wscene *sc, uint8_t type, int32_t x, int32_t y, int32_t z, uint16_t h, bool target)
-{
-    int kind;
-    uint16_t d = wtype_descriptor(type, &kind);
-    if (!d) return;
-    bool g = false;
-    if (kind == 0) g = class_global(exe_u16(exe_lin(0x3b78, 2) + 3u * type + 1));
-    push(sc, (wobj){type, x, y, z, h, d, target, g});
-}
-
-/* 1068:8ec1: one populated object of class `cls` at (x, z) */
-static void add_class(wscene *sc, uint16_t cls, int32_t x, int32_t z, int year)
-{
-    uint16_t d = exe_u16(exe_dsa(cls));
-    if (!d) return;
-    uint16_t yaw = exe_u16(exe_dsa(0x0ea0) + 2u * (unsigned)(year & 3));
-    if (!(exe_u8(exe_dsa(cls) + 0x16) & 2)) yaw = (uint16_t)((yaw + 0x5a0) % 2880);
-    push(sc, (wobj){0xff, x, 0, z, yaw, d, false, class_global(cls)});
-}
-
-static bool pick_location(wfile *w, int type, int32_t *x, int32_t *z)
-{
-    int cand[512], n = 0;
-    for (int i = 0; i < w->nloc && n < 512; i++)
-        if (w->loc[i].type == type && !w->loc[i].used) cand[n++] = i;
-    if (!n) return false;
-    wloc *l = &w->loc[cand[rnd(n)]];
-    l->used = true;
-    *x = l->x;
-    *z = l->z;
-    return true;
-}
-
-/* Resolve one file's records. `locs` is the world (locations live there). */
-static void place_file(wscene *sc, wfile *f, wfile *locs, int variant, int tier)
-{
-    int32_t prev[3] = {0, 0, 0}, slot[16][3];
-    memset(slot, 0, sizeof slot);
-    for (int i = 0; i < f->nrec; i++) {
-        wrec *o = &f->rec[i];
-        int32_t p[3] = {0, 0, 0};
-        switch (o->mode) {
-        case 0: case 1: memcpy(p, o->pos, sizeof p); break;
-        case 2:
-            if (!locs || !pick_location(locs, o->loc_type, &p[0], &p[2])) continue;
-            break;
-        case 4: for (int k = 0; k < 3; k++) p[k] = prev[k] + o->pos[k]; break;
-        case 5: for (int k = 0; k < 3; k++) p[k] = sc->start[k] + o->pos[k]; break;
-        case 6: for (int k = 0; k < 3; k++) p[k] = slot[o->rel_slot & 15][k] + o->pos[k]; break;
-        default: continue;
-        }
-        /* variant / difficulty gates */
-        if (o->variant >= 0 && o->variant != variant) continue;
-        if ((o->gate & 1) && tier != 0) continue;
-        if ((o->gate & 2) && tier >= 3) continue;
-        memcpy(prev, p, sizeof p);
-        if (o->slot >= 0) memcpy(slot[o->slot & 15], p, sizeof p);
-        if (o->type == 0x00) {
-            memcpy(sc->start, p, sizeof p);
-            sc->start_heading = o->heading;
-            sc->have_start = true;
-            continue;
-        }
-        if (o->type == 0x01) { memcpy(sc->landing, p, sizeof p); continue; }
-        add(sc, o->type, p[0], p[1], p[2], o->heading, o->target);
-    }
-}
-
-/* 0x85 populate_locations 1068:904b: random objects at every location the mission did not use */
-static void populate(wscene *sc, wfile *w, int tier, int year)
-{
-    for (int i = 0; i < w->nloc; i++) {
-        wloc *l = &w->loc[i];
-        if (l->used || rnd(10) < 1) continue;
-        l->used = true;
-        uint32_t tp = exe_dsa((uint16_t)(0x1024 + 4 * l->type));
-        uint16_t off = exe_u16(tp), seg = exe_u16(tp + 2);
-        if (!off && !seg) continue;
-        uint32_t e = (uint32_t)seg * 16u + off;
-        int r = rnd(100), acc = 0;
-        for (;; e += 4) {
-            acc += exe_u8(e + (unsigned)(tier >> 1));
-            if (acc > r) break;
-            if (acc >= 100 && !exe_u8(e + 3)) break;
-        }
-        int type = exe_u8(e + 3);
-        uint16_t grp = 0;
-        if (type >= 0x44 && type <= 0x49) grp = exe_u16(exe_dsa((uint16_t)(0xf86 + 2 * type)));
-        else if (type >= 0x52 && type <= 0x56) grp = exe_u16(exe_dsa((uint16_t)(0xf6a + 2 * type)));
-        if (grp) { /* 8fa5: group members spread by random(200) - 100 */
-            for (uint32_t m = exe_dsa(grp); exe_u16(m); m += 6) {
-                int32_t dx = rnd(200) + exe_s16(m + 2) - 100;
-                int32_t dz = rnd(200) + exe_s16(m + 4) - 100;
-                add_class(sc, exe_u16(m), l->x + dx, l->z + dz, year);
-            }
-            continue;
-        }
-        uint32_t a = exe_lin(0x3b78, 2) + 3u * (unsigned)type;
-        if (exe_u8(a) == 0 && exe_u16(a + 1) < 0xfff0) add_class(sc, exe_u16(a + 1), l->x, l->z, year);
-        else add(sc, (uint8_t)type, l->x, 0, l->z, 0, false);
-    }
-}
-
+/* The placement itself is the mission loader's (load_scenario_file 1068:81d2 in mission.c):
+ * this only converts its object list for the renderer. The player and its shadow (objects 1, 2)
+ * are left to the caller. */
 int wscene_build(wscene *sc, wfile *world, wfile *mission, int variant, int tier, int year, unsigned seed)
 {
     memset(sc, 0, sizeof *sc);
-    g_seed = (uint16_t)(seed ? seed : 1);
-    if (world) {
-        for (int i = 0; i < world->nloc; i++) world->loc[i].used = false;
-        place_file(sc, world, world, variant, tier);
+    (void)world;
+    rng_seed((uint16_t)(seed ? seed : 1));
+    g_mission_force_variant = mission ? variant : -1;
+    bool ok = mission_load(mission ? mission->name : NULL, year, tier);
+    g_mission_force_variant = -1;
+    if (!ok) return -1;
+    for (int i = 2; i < g_mis.nobj; i++) {
+        const mis_obj *o = &g_mis.obj[i];
+        if (!o->desc) continue;
+        /* the renderer adds the descriptor's ground offset itself */
+        int32_t y = o->y - (int32_t)exe_u16(exe_dsa(o->desc) + 0x28);
+        push(sc, (wobj){o->type, o->x >> 8, y >> 8, o->z >> 8, o->heading, o->desc, o->objective, o->global});
     }
-    if (mission) place_file(sc, mission, world, variant, tier);
-    if (world && ((mission && mission->populate) || world->populate)) populate(sc, world, tier, year);
+    if (mission) {
+        sc->have_start = true;
+        sc->start[0] = g_mis.start[0] >> 8;
+        sc->start[1] = g_mis.start[1] >> 8;
+        sc->start[2] = (g_mis.start[2] + 0x5dc00) >> 8; /* the file position; the caller moves it back */
+        sc->start_heading = g_mis.start_heading;
+        for (int k = 0; k < 3; k++) sc->landing[k] = g_mis.landing[k] >> 8;
+    }
     return 0;
 }
 

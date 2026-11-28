@@ -5,6 +5,9 @@
 static uint16_t g_seed = 1;
 static int g_picks[256];
 static int g_npicks, g_pos;
+static unsigned long g_calls;
+
+unsigned long rng_calls(void) { return g_calls; }
 
 void rng_seed(uint16_t seed) { g_seed = seed ? seed : 1; }
 
@@ -33,16 +36,19 @@ static unsigned lfsr_bits(int n)
 
 unsigned rng_bits(int n)
 {
+    g_calls++;
     if (g_pos < g_npicks) return (unsigned)g_picks[g_pos++] & ((1u << n) - 1);
     return lfsr_bits(n);
 }
 
 unsigned rng_random(unsigned n)
 {
+    g_calls++;
     if (g_pos < g_npicks) {
         unsigned v = (unsigned)g_picks[g_pos++];
         return n ? v % n : 0;
     }
+    if (n == 0) return 0;
     int k = 1;
     for (unsigned u = 2; u < n; u <<= 1) k++;
     unsigned v;

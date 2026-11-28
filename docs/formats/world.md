@@ -10,9 +10,9 @@ Decoder: `tools/world.py` (`dump`, `map`, `--all build/assets build/worlds`). It
 * `build/worlds/199x.w.png`: maps with the matching `build/png/199x_2.png` beside them.
 * `build/worlds/all_worlds.png`: the three maps stacked.
 
-Values are little endian. **s24** is a signed 24-bit integer (3 bytes). The reader `FUN_1068_8d89`
-advances 3 bytes, and negative values occur (`26 e3 ff`). The decompiler does not show the
-sign extension, but the data shows it.
+Values are little endian. **s24** is a signed 24-bit integer (3 bytes). The reader `scen_read_dword`
+1068:8d89 loads them into the top 24 bits of a long, so in memory every position is the file
+value << 8 (8 fraction bits) and the sign comes for free.
 
 ```
 u16  0x6319                magic  (bytes 19 63)
@@ -70,7 +70,7 @@ u8 type
 attributes, any number, each a byte >= 0x80:
    0x80 u16 heading      0x84 u8 variant (see 0x84)    0x86 u8 mission slot    0x88 u8 name index
    0x89 u16 len + bytes  per-object script/data (FUN_1068_8074 / FUN_1ec0_4a8e)
-   0x82 only if DS:E627 == 0      0x83 only if DS:E627 < 3   (difficulty/rank gates)
+   0x82 only if tier DS:E667 >= 1   0x83 only if tier >= 3   (difficulty gates: harder = more escorts)
    0x85                  mission target (sets object flag bit 2; TANKS marks exactly the vehicles
                          the briefing asks for, not the difficulty-gated extras)
    0x87 0x8A 0x8B        flags (FUN_1068_6688 / object flags bit 0 / bit 1)
@@ -103,10 +103,11 @@ segment; file offset 0x2DAC2). `pnt.py`/`world.py` use the rule file = 0x2180 + 
 
 The full list is `TYPES` in `tools/world.py`. Highlights:
 
-* Specials: 0x00 player start (class ptr 0xFFFF, position copied to `DS:B47C`); 0x01 landing
-  point (0xFFFE, copied to `DS:E592`); 0x02 no object (a position only); 0x0F place label
-  (uses attribute 0x88 name and draws the name or `<no location>`); 0x28 waypoint string;
-  0x43 marker string; 0x4A ?.
+* Specials: 0x00 player start (class ptr 0xFFFF, position copied to `DS:B4BC` with z moved back
+  1500 units); 0x01 landing point (0xFFFE, `DS:E5D2`); 0x02 no object (a position only); 0x0F
+  airfield: a RUNWAY object (descriptor DS:941C) plus an airfield record named by attribute 0x88
+  or `<no location>` (the .w files place the enemy/other air bases this way); 0x28 marker string
+  (kept in a list nothing reads); 0x43 `u8 index, name`: map waypoint `index`; 0x4A unused.
 * Classes: 0x03 A-10, 0x04 AH-64, 0x05 UH-60, 0x06 BMP-2, 0x07 BRDM-2, 0x08 bridge, 0x09 BTR-70,
   0x0A bunker, 0x0E command vehicle, 0x10 F-117, 0x11 F-16, 0x12 factory, 0x16 man, 0x18 hangar,
   0x1D KA-34, 0x1E shack, 0x1F–0x23 houses, 0x24 offices, 0x25 apartments, 0x26 KA-27,
@@ -169,8 +170,9 @@ The mission files have the same header, `nloc = 0` and no names. Their stream is
 
 After the closing 0xFF there is a single type-0 blob (922–6763 bytes). It begins with a small
 table of offsets (`07 02 2c 02 43 02 75 03 00 00`), followed by the briefing and debriefing text,
-and then **8086 code** (`55 8b ec 56 57 ...`, MS C prologues). The loader keeps it at `DS:0E40`
-when `keep_blob` is set. The mission-script / code layer is left to the remap analysis.
+and then **8086 code** (`55 8b ec 56 57 ...`, MS C prologues). The loader keeps it in a far segment
+when `keep_blob` is set (far pointer DS:0E80; "DS:0E40" was the Ghidra label). The code layer is
+described in missions.md and docs/re/subsystems.md sec. 5.
 
 ## Open questions
 
@@ -178,6 +180,6 @@ when `keep_blob` is set. The mission-script / code layer is left to the remap an
   tables at `DS:0F6A/0F86` for types 0x44–0x56 are not decoded.
 * Command 0x88's values; commands 0x81, 0x82 and 0x86.
 * Object flags 0x85/0x87/0x8A/0x8B, and the contents of the 0x89 blob.
-* The exact slot-table layout (mode 6 reads x/y/z arrays at DS:B466/B47A/B48E + 4·slot); mode 3
-  (unused by the shipped files).
+* Mode 3 (unused by the shipped files). The loader itself is ported (`src/mission.c`), see
+  docs/re/subsystems.md sec. 5 for the slot table, picks and populate.
 * Real scale and heading sign, which would need the game's object transform.
