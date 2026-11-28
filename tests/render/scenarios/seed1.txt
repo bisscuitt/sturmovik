@@ -1,0 +1,16 @@
+# RECON 1991 with mission seed 1 (pick 9 = mission_init's rand16), day, a different airbase; the
+# shots are also checked against DOSBox captures of the original with that seed (build/shots/render/
+# dosbox/seed1, see its README.txt)
+# picks: 0,0,0,0,0,0,1,2,1
+# keys: Enter,Enter,Enter,Enter,Enter,Enter,Enter,Enter,Enter
+# dosbox: seed1
+25 shot cockpit
+30 key F5
+60 shot chase
+70 key F9
+100 shot overhead
+110 key sF5
+140 shot front
+150 key F4
+180 shot side
+181 end

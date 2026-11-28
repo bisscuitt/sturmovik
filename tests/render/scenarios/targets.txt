@@ -1,0 +1,24 @@
+# RECON 1991, day: cycle the targets (Enter) and look from them (F8) and at them (F7/F10)
+# picks: 0,0,1,20,0,2,6,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,15
+# keys: Enter,Enter,Enter,Enter,Enter,Enter,Enter,Enter,Enter
+6 key Enter
+7 key F8
+9 shot house
+10 key F1
+12 key Enter
+13 key F8
+15 shot bunker
+16 key F7
+18 shot to_bunker
+19 key F10
+21 shot from_bunker
+22 key F1
+24 key Enter
+24 key Enter
+25 key F8
+27 shot tower
+28 key F7
+30 shot to_tower
+31 key F1
+33 shot cockpit
+34 end

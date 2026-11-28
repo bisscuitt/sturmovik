@@ -7,7 +7,9 @@
 # A scenario is a --flight script whose "FRAME shot NAME" lines name the frames to compare, with
 # "# picks:" / "# keys:" header lines for the front end. The original's frames are cached in
 # build/shots/render/emu/<scenario>/ (made on the first run or with --refresh; about 10 s per
-# 100 frames). Prints "scenario/shot pixels" per frame; exit 1 if any differs.
+# 100 frames). Prints "scenario/shot pixels" per frame; exit 1 if any differs. A "# dosbox: DIR"
+# header also compares the shots with DOSBox captures of the original in build/shots/render/dosbox/DIR
+# (4% fuzz for DOSBox's 6-to-8-bit palette scaling; skipped when absent).
 #
 # Needs python3 with unicorn (PY=..., tests/pyenv.sh), the user's su25/ data and
 # build/re/SU25_NOPROT.EXE (tools/unexepack.py + tools/patch_protection.py).
@@ -41,6 +43,7 @@ for name in "${names[@]}"; do
     scen="$HERE/scenarios/$name.txt"
     picks=$(sed -n 's/^# picks: *//p' "$scen")
     keys=$(sed -n 's/^# keys: *//p' "$scen")
+    dosbox=$(sed -n 's/^# dosbox: *//p' "$scen")
     ref="$REF/$name"
     # the original's frames: regenerate when missing or older than the scenario
     if [ $refresh = 1 ] || [ ! -f "$ref/.done" ] || [ "$scen" -nt "$ref/.done" ]; then
@@ -63,6 +66,12 @@ for name in "${names[@]}"; do
         n=$(compare -metric AE "$r" "$mine" null: 2>&1 || true)
         echo "$name/$shot $n"
         [ "$n" = "0" ] || fail=1
+        db="$ROOT/build/shots/render/dosbox/$dosbox/$shot.png"
+        if [ -n "$dosbox" ] && [ -f "$db" ]; then
+            n=$(compare -fuzz 4% -metric AE "$db" "$mine" null: 2>&1 || true)
+            echo "$name/$shot dosbox $n"
+            [ "$n" = "0" ] || fail=1
+        fi
     done
 done
 exit $fail
