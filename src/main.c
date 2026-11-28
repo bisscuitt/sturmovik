@@ -31,6 +31,9 @@ static void usage(void)
             "  --no-intro  skip the title sequence (shown by default when playing; any key skips it too)\n"
             "  --intro     show it in headless runs too (one scripted key skips it)\n"
             "  --protect   ask the manual's copy-protection word after the title (off by default)\n"
+            "  --no-roster like the original, skip the pilot roster at start when a saved pilot is\n"
+            "              active (playing shows the roster first by default; headless runs\n"
+            "              skip it unless --roster)\n"
             "  --screen title [--title-at TICKS --shot OUT] headless: the title frame at clock TICKS\n"
             "           (256 Hz; --ticks N per frame, default 6)\n"
             "                 [--keys K1,K2,...] [--picks N,N,...] [--cfg FILE] [--mission N] [--variant N] [--place NAME]\n"
@@ -64,7 +67,7 @@ int main(int argc, char **argv)
     int mission = -1, variant = -1;
     unsigned seed = 1;
     bool headless = false;
-    int intro = -1, protect = 0;
+    int intro = -1, protect = 0, roster = -1;
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--view") || !strcmp(argv[i], "--fly") || !strcmp(argv[i], "--fly-script")) return view_main(argc, argv);
     for (int i = 1; i < argc; i++)
@@ -92,6 +95,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--no-intro")) intro = 0;
         else if (!strcmp(argv[i], "--intro")) intro = 1;
         else if (!strcmp(argv[i], "--protect")) protect = 1;
+        else if (!strcmp(argv[i], "--no-roster")) roster = 0;
+        else if (!strcmp(argv[i], "--roster")) roster = 1;
         else if (!strcmp(argv[i], "--title-at") && i + 1 < argc) g_title_opts.shot_at = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--flight") && i + 1 < argc) g_game_opts.script = argv[++i];
         else if (!strcmp(argv[i], "--ticks") && i + 1 < argc) g_game_opts.ticks = atoi(argv[++i]);
@@ -131,6 +136,9 @@ int main(int argc, char **argv)
              * the copy protection (DS:00d9) only with --protect */
             g_fe_title = intro < 0 ? interactive : intro;
             g_fe_protect = protect;
+            /* DS:00da (force roster) starts at 0 in the original, so a saved active pilot skips
+             * the roster; when playing we show it first anyway (--no-roster: the original's way) */
+            g_fe_roster_first = roster < 0 ? interactive : roster;
             g_title_opts.ticks = g_game_opts.ticks;
             frontend_select_mission(mission, variant);
             frontend_set_place(place);
