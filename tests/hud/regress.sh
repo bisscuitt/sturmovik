@@ -21,7 +21,8 @@ OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 stage=0; [ "${1:-}" = "--stage" ] && stage=1
 fail=0
-CMP="python3 $ROOT/tests/hud/hudcmp.py"
+. "$ROOT/tests/pyenv.sh"
+CMP="$PY $ROOT/tests/hud/hudcmp.py"
 
 cc -std=c17 -O2 -I"$ROOT/src" -o "$OUT/hudtest" "$ROOT/tests/hud/hudtest.c" \
     "$ROOT"/src/{hud,raster,gfx,font,ealib,pic,exe,fixmath,rng,fm}.c -lm || exit 1
