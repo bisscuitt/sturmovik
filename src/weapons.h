@@ -103,4 +103,8 @@ bool wpn_can_lock_core(bool aspect, const int32_t lp[3], const int32_t tp[3], ui
 void wpn_guide_core(int dt, uint16_t def, const int32_t pos[3], int16_t *yaw, int16_t *pitch, const int32_t target[3]);
 void wpn_seeker_eff(int year, int tod, uint8_t eff_p[4], uint8_t eff_e[4]);
 
+/* rwr_contact_add's projectile record (37f0) for the RWR colour: 1 locked (target == first
+ * target, set), 0 not, -1 not a projectile */
+int weapons_proj_locked(const robj *o);
+
 #endif

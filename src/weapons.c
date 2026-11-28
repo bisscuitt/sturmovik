@@ -464,8 +464,11 @@ static bool launch(u16 def, int launcher, s32 speed, const s32 pos[3], int headi
     o->pitch = (s16)pitch;
     o->roll = 0;
     o->flags = 1;
-    if (fl & 2) o->flags |= 0x2000;
-    cockpit_rwr_add(o); /* tracked_object_add + rwr_contact_add bdb1 */
+    if (fl & 2) { /* missiles (def +0x2a & 2) show on the RWR (1068:2435) */
+        o->flags |= 0x2000;
+        render_track(&g->world, o); /* tracked_object_add 1ec0:3c1e */
+        cockpit_rwr_add(o);         /* rwr_contact_add 1068:bdb1 */
+    }
     if (getenv("SU_WPN_TRACE"))
         fprintf(stderr, "wpn: t %u launch def %04x from %u at %d,%d,%d hdg %d pitch %d speed %d target %u\n", g->clock_sec, def,
                 ID(launcher), pos[0] >> 8, pos[1] >> 8, pos[2] >> 8, heading, pitch, p->speed, ID(target));
@@ -815,6 +818,7 @@ void weapons_explosion(const int32_t pos[3], bool smoke, bool big) /* spawn_expl
     e->seq = ++s_expl_seq;
     e->big = big;
     e->smoke = smoke;
+    render_track(&g->world, o); /* tracked_object_add */
 }
 
 void weapons_player_explode(game_t *g) /* player_explode 1068:3816 */
@@ -912,6 +916,7 @@ void weapons_puff(const s32 pos[3], int type) /* spawn_smoke_puff 1068:99ce */
     s->t1 = type == 0 ? (u16)(g->clock_sec + 0x2d) : type == 1 ? (u16)(g->clock_sec + 0x19) : 0xffff;
     s->type = (uint8_t)type;
     s_npuffs++;
+    render_track(&g->world, o); /* tracked_object_add */
 }
 
 static void smoke_update(void) /* 1068:9aeb */
@@ -1031,6 +1036,7 @@ void weapons_crater(int32_t x, int32_t z) /* maybe_effect_spawn 38bf:036d */
     o->x = x, o->y = 0, o->z = z;
     o->flags |= 1;
     C_t0[k] = (s32)g->clock;
+    render_track(&g->world, o); /* tracked_object_add */
 }
 
 void weapons_player_crater(game_t *g) { weapons_crater(g->player->x, g->player->z); }
@@ -1084,6 +1090,7 @@ static int spawn_decoy(int side, int type) /* 1068:925b */
     d->v[0] = (s32)((u32)(s32)x << 2);
     d->v[2] = (s32)((u32)(s32)z << 2);
     d->v[1] = 0;
+    render_track(&g->world, o); /* tracked_object_add */
     return d->obj;
 }
 
@@ -1452,4 +1459,13 @@ void weapons_frame_late(game_t *g)
     W.g = g;
     emitters_update();
     decoys_update();
+}
+
+/* the RWR's contact record of a projectile (37f0): 1 if its target is set and unchanged (+8 ==
+ * +0xa), 0 if not, -1 if o is not a live projectile */
+int weapons_proj_locked(const robj *o)
+{
+    for (int i = NPROJ - 1; i >= 0; i--)
+        if (O(P[i].obj) == o) return P[i].target && P[i].target == P[i].target0;
+    return -1;
 }
