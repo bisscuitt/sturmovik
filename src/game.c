@@ -1523,6 +1523,7 @@ bool game_run(framebuffer *fb)
         bool leave = false;
         for (;;) {
             int k = key_queue_pop();
+            bool queued = k > 0;
             if (!k) k = next_key();
             if (!k) break;
             if (k < 0) { /* scripted shot request: after the frame is drawn */
@@ -1534,6 +1535,10 @@ bool game_run(framebuffer *fb)
                 leave = true;
                 break;
             }
+            /* one queued key per frame, as game_main takes it: F3 in the cockpit queues
+             * Backspace, F3, Backspace and relies on the panel being redrawn (draw_cockpit
+             * recomputed) before the queued F3 runs, else it re-queues itself forever */
+            if (queued) break;
         }
         if (leave || g_quit) {
             ok = !g_quit;
