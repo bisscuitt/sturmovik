@@ -36,6 +36,8 @@
 #include "platform.h"
 #include "render_int.h"
 #include "sound.h"
+#include "damage.h"
+#include "weapons.h"
 
 game_t g_game;
 game_options g_game_opts = {NULL, 6, 6, 200000, NULL, 0};
@@ -147,6 +149,11 @@ static bool load_script(const char *path)
         else if (!strcmp(cmd, "stick") && sscanf(line, "%*d %*s %d %d", &x, &y) == 2) e.sx = x, e.sy = y;
         else if (!strcmp(cmd, "shot")) e.key = -1, e.arg = strdup(arg);
         else if (!strcmp(cmd, "end")) e.key = -2;
+        else if (!strcmp(cmd, "place")) { /* test aid: park the aircraft at start + (dx, dz) units, heading */
+            e.key = -3;
+            const char *r = strstr(line, "place") + 5;
+            e.arg = strdup(r);
+        }
         else continue;
         if (e.key == 0 && strcmp(cmd, "stick")) continue;
         if (g_nev == cap) {
@@ -220,6 +227,8 @@ static void pad_extras(game_t *g)
     }
 }
 
+static void player_sync(game_t *g);
+
 static void poll_input(game_t *g)
 {
     if (g_game_opts.script) {
@@ -233,6 +242,12 @@ static void poll_input(game_t *g)
             } else if (e->key == -1) {
                 /* shot after this frame is drawn: queue as a pseudo key */
                 if (g_npending < 64) g_pending[g_npending++] = -1 - g_evi;
+            } else if (e->key == -3) {
+                int dx = 0, dz = 0, h = 0;
+                sscanf(e->arg, "%d %d %d", &dx, &dz, &h);
+                fm_place(&g->fm, g_mis.start[0] + dx * 256, fm_y(&g->fm), g_mis.start[2] + dz * 256, fx_angle_norm(h));
+                fm_settle(&g->fm);
+                player_sync(g);
             } else {
                 g_script_end = true;
             }
@@ -337,11 +352,13 @@ static void world_build(game_t *g)
     g->canopy = rworld_add(w, 0x527c, 0, 0, 0, 0, true);
     g->seat->flags &= ~OBJ_ACTIVE;
     g->canopy->flags &= ~OBJ_ACTIVE;
+    weapons_world_add(g); /* projectile/explosion/decoy/smoke/crater pools (game_main 1068:0006) */
     /* apply_time_of_day: STARS at evening/night with HIGH detail */
     g->stars = NULL;
     if ((g->tod == 1 || g->tod == 2) && g_career.detail > 1)
         g->stars = rworld_add(w, model_desc_by_name("stars"), 0, 0, 0, 0, true);
     rworld_build(w);
+    weapons_world_built(g);
 }
 
 static void world_free(game_t *g)
@@ -356,16 +373,21 @@ static void world_free(game_t *g)
  * the renderer's world again and carry the moving objects over */
 static void world_rebuild(game_t *g)
 {
-    robj pl = *g->player, sh = *g->shadow, seat = *g->seat, can = *g->canopy;
+    /* every object before the stars is added in the same order, so carry them over by index
+     * (moving objects, wrecks, projectiles, explosions...) */
+    int n = g->stars ? (int)(g->stars - g->world.pool) : g->world.npool;
+    robj *save = malloc(sizeof *save * (size_t)(n ? n : 1));
+    memcpy(save, g->world.pool, sizeof *save * (size_t)n);
     bool subj_seat = g->subject == g->seat;
     world_free(g);
     world_build(g);
-    robj *dst[4] = {g->player, g->shadow, g->seat, g->canopy}, src[4] = {pl, sh, seat, can};
-    for (int i = 0; i < 4; i++) {
-        robj *next = dst[i]->next;
-        *dst[i] = src[i];
-        dst[i]->next = next;
+    int m = g->stars ? (int)(g->stars - g->world.pool) : g->world.npool;
+    for (int i = 0; i < n && i < m; i++) {
+        robj *next = g->world.pool[i].next;
+        g->world.pool[i] = save[i];
+        g->world.pool[i].next = next;
     }
+    free(save);
     g->subject = subj_seat ? g->seat : g->player;
 }
 
@@ -453,7 +475,8 @@ static void player_death_finalize(game_t *g)
     if ((pl->y >= 0 && (uint32_t)pl->y <= gear) || !(pl->flags & OBJ_ACTIVE)) {
         g->player_dead = 2;
         sfx_play(SFX_EXPLOSION); /* sfx_09 */
-        /* player_explode / maybe_effect_spawn: explosions are the weapons stage */
+        weapons_player_explode(g); /* player_explode 1068:3816 */
+        weapons_player_crater(g);  /* maybe_effect_spawn 38bf:036d */
         pl->flags &= ~OBJ_ACTIVE;
         g->shadow->flags &= ~OBJ_ACTIVE;
         if (!g->ejected) g->mission_end = (uint16_t)(g->clock_sec + 4);
@@ -476,6 +499,12 @@ static void player_crash_begin(game_t *g) /* 1068:9862 */
     g_wreck_v[2] = h * fx_cos(g->player->yaw) >> 14;
     g_wreck_v[1] = (int32_t)sp * s >> 14;
     player_death_finalize(g);
+}
+
+void game_player_crash(game_t *g, bool from_air) /* player_crash_begin 1068:9862 for the damage code */
+{
+    (void)from_air; /* 0: the wreck falls without a time stamp (the AI wreck state) */
+    player_crash_begin(g);
 }
 
 static void player_wreck_update(game_t *g)
@@ -518,12 +547,12 @@ static void player_update(game_t *g)
         if (hit == -1) {
             if (st == FM_GROUND) return;
         } else if (hit > 0 && (collide_flags((uint16_t)hit) & 0x800)) {
-            /* flew into a targetable object: mission_notify_kill + maybe_score_ground_kill
-             * 1068:b02b (scoring: weapons stage) */
+            /* flew into a targetable object: mission_notify_kill + maybe_score_ground_kill 1068:b02b */
             mission_notify_kill((uint16_t)hit);
+            weapons_object_wrecked((uint16_t)hit);
         }
         sfx_play(SFX_EXPLOSION); /* sfx_09 */
-        /* player_explode: the explosion is the weapons stage */
+        weapons_player_explode(g); /* player_explode 1068:3816 */
         if (!g->ejected) g_career.fate = 4;
         player_crash_begin(g);
     }
@@ -633,7 +662,8 @@ static void make_camera(game_t *g)
         c->x = S->x; c->y = S->y + (10 << 8); c->z = S->z - (3 << 8);
         yaw = fx_angle_norm(S->yaw + 0x5a0); pitch = fx_angle_norm(-S->pitch); roll = fx_angle_norm(-S->roll);
         break;
-    default: /* 6/7/8 need a target (weapons stage) */
+    default: /* 6/7/8: from/to/in the target DS:011a (game_main 1068:0fd6..11b1) */
+        if (weapons_camera(g, c, &yaw, &pitch, &roll, &g->zoom_bias)) break;
         c->x = S->x; c->y = S->y; c->z = S->z;
         yaw = S->yaw;
         break;
@@ -823,14 +853,20 @@ static void eject_update(game_t *g) /* 1068:e1b2 */
             c->yaw = (int16_t)fx_angle_norm(c->yaw + 0x28);
             c->pitch = (int16_t)fx_angle_norm(c->pitch + 0x28);
             c->roll = (int16_t)fx_angle_norm(c->roll + 0x28);
-            if (c->y < 0) c->flags &= ~OBJ_ACTIVE; /* + spawn_explosion (weapons stage) */
+            if (c->y < 0) { /* 1068:e416 */
+                c->flags &= ~OBJ_ACTIVE;
+                int32_t p[3] = {c->x, c->y, c->z};
+                weapons_explosion(p, false, false);
+            }
         }
     } else {
         s->y = floor_s;
         if (g_ej.phase == 4) {
             if (g->mission_end == 0xffff) g->mission_end = (uint16_t)(g->clock_sec + 4);
         } else {
-            /* the seat hit the ground before the chute opened: explosion, killed */
+            /* the seat hit the ground before the chute opened: explosion, killed (1068:e376) */
+            int32_t p[3] = {s->x, floor_s, s->z};
+            weapons_explosion(p, false, false);
             hide = true;
             g_career.fate = 5;
             g->mission_end = 0;
@@ -853,21 +889,6 @@ void game_zoom(game_t *g, int dir)
 {
     if (dir > 0) zoom_in(g);
     else zoom_out(g);
-}
-
-/* weapon_select_prev/next 1068:3358/339a: the next station with a weapon and rounds left */
-static void weapon_select(int dir)
-{
-    mission_stores *st = &g_stores;
-    if (st->count <= 0) return;
-    int i = st->station;
-    do {
-        i += dir;
-        if (i < 0) i = st->count - 1;
-        if (i >= st->count) i = 0;
-    } while ((!st->def[i] || !st->rounds[i]) && i != st->station);
-    st->station = i;
-    st->cur_def = st->def[i]; /* weapon_select_update 1068:334a */
 }
 
 /* waypoint_reached_check 1068:771a: every 3 s, DS:0e86 = player within 0x7d000 raw (XZ
@@ -938,24 +959,29 @@ static bool handle_key(game_t *g, int k)
         hud_look_reset(); /* 1068:04e7 */
         return true;
     }
-    case ' ': /* fire_weapon 1068:33dd (weapons stage) */
+    case ' ': /* fire_weapon 1068:33dd */
+        if (!g->ejected) weapons_fire(g);
         return true;
-    case 'D': case 'd': case 'F': case 'f': /* drop_flare / drop_chaff (weapons stage) */
+    case 'D': case 'd': /* drop_flare 1068:9651 */
+        if (!g->ejected) weapons_flare(g);
+        return true;
+    case 'F': case 'f': /* drop_chaff 1068:9695 */
+        if (!g->ejected) weapons_chaff(g);
         return true;
     case 'E': case 'e': /* toggle_jammer_b */
         if (g->ejected) return true;
-        g->jammer_b ^= 1;
+        weapons_jammer(g, 1);
         sound_camera(); /* sfx_18 */
         return true;
     case 'R': case 'r': /* toggle_jammer_a */
         if (g->ejected) return true;
-        g->jammer_a ^= 1;
+        weapons_jammer(g, 0);
         sound_camera(); /* sfx_18 */
         return true;
     case 'H': hud_color_prev(); return true;
     case 'h': hud_color_next(); return true;
-    case 'Q': case 'q': weapon_select(-1); return true; /* weapon_select_prev 1068:3358 */
-    case 'W': case 'w': weapon_select(1); return true;  /* weapon_select_next 1068:339a */
+    case 'Q': case 'q': weapons_select(-1); return true; /* weapon_select_prev 1068:3358 */
+    case 'W': case 'w': weapons_select(1); return true;  /* weapon_select_next 1068:339a */
     case 'T': case 't': g->time_accel = (uint8_t)(1 - g->time_accel); return true;
     case 'Z': /* waypoint_prev 1068:7707 */
         if (g->ejected) return true;
@@ -1052,7 +1078,11 @@ static void sound_frame(game_t *g)
     in.thrust = f->b[0x1a9];              /* FM +0x1a9: thrust percent */
     in.speed = fm_w(f, 0xed);             /* brain +0x1b (word) */
     in.clock = (int32_t)g->clock;
-    /* lock/launch counters DS:e66b.., views 7/8 subjects: AI/weapons stage */
+    in.radar_lock = g_threat_lock[0];   /* DS:e66b */
+    in.ir_lock = g_threat_lock[2];      /* DS:e66f */
+    in.radar_msl = g_threat_missile[0]; /* DS:e673 */
+    in.ir_msl = g_threat_missile[2];    /* DS:e677 */
+    /* views 7/8 subjects: AI stage */
     sound_update_frame(&in);
 }
 
@@ -1082,7 +1112,7 @@ static void draw_frame(game_t *g)
     g->cam.vw = g->viewport[2];
     g->cam.vh = g->viewport[3];
     /* the subject is hidden in its own cockpit (1068:1214) */
-    robj *hidden = g->view_mode == VIEW_COCKPIT ? g->subject : NULL;
+    robj *hidden = g->view_mode == VIEW_COCKPIT ? g->subject : weapons_view_hidden(g);
     uint16_t saved = hidden ? hidden->flags : 0;
     if (hidden) hidden->flags &= ~OBJ_ACTIVE;
     if (g->stars) {
@@ -1091,7 +1121,9 @@ static void draw_frame(game_t *g)
         g->stars->z = g->cam.z;
     }
     rstats st;
+    weapons_render_begin(g, g->view_mode == VIEW_COCKPIT); /* DS:0114 (1068:121b) */
     render_view(g->fb, &g->world, &g->cam, &st);
+    weapons_render_end();
     if (hidden) hidden->flags = saved;
     hud_draw(g);
     if (g->draw_cockpit) cockpit_frame_end(g);
@@ -1150,6 +1182,7 @@ bool game_run(framebuffer *fb)
     g->rwr_range = 9;
     g->look_pitch = g->look_yaw = 0;
     mission_apply_loadout(g_career.p.hardpoints, true); /* apply_loadout(1) 1068:0336 */
+    weapons_mission_start(g); /* pools, threat counters, d884 damage reset */
     cockpit_load(g);
     hud_init(g);
     menu_init(g);
@@ -1205,8 +1238,10 @@ bool game_run(framebuffer *fb)
         g->shadow->y = 0;
         g->shadow->z = g->player->z;
         g->shadow->yaw = g->player->yaw;
-        /* ai_scheduler_tick, damage_effects_tick, maybe_update_player_signature,
-         * player_detection_update: AI/weapons stage */
+        /* ai_scheduler_tick: AI stage */
+        damage_tick(g); /* damage_effects_tick 1068:dcbf */
+        weapons_update_signature(g); /* maybe_update_player_signature 9720 */
+        /* player_detection_update a13f: AI stage */
         waypoint_reached_check(g);
         /* enemy_intercept_dispatch, blink lights: AI stage */
         if (g->target_prev == 0 && (g->view_mode == VIEW_TO_TARGET || g->view_mode == VIEW_FROM_TARGET || g->view_mode == VIEW_TARGET))
@@ -1226,9 +1261,9 @@ bool game_run(framebuffer *fb)
         }
         if (!headless()) plat_present(fb);
         g->input_suppress = 0;
-        /* projectiles, explosions, smoke: weapons stage */
+        weapons_frame_projectiles(g); /* projectiles 24a4, explosions 39fd, smoke 9aeb */
         eject_update(g);
-        /* smoke emitters, decoys: weapons stage */
+        weapons_frame_late(g); /* smoke emitters 9dc4, decoys 93da */
         g->frame++;
     }
     /* end: 1068:03a4.. */
@@ -1240,6 +1275,7 @@ bool game_run(framebuffer *fb)
     hud_free();
     g_career.ditched = g->ejected;
     /* DS:e60a is set by player_detection_update 1068:a13f (the AI stage): not yet */
+    weapons_mission_end(g);
     mission_end_input in = {fm_x(&g->fm), fm_z(&g->fm), fm_status(&g->fm), false, 0x7fff, 0x7fff};
     mission_evaluate_end(&in);
     collide_free();

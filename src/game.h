@@ -121,6 +121,9 @@ void game_set_view(game_t *g, int mode);
 void game_key_push(int key);
 void game_zoom(game_t *g, int dir);
 
+/* player_crash_begin 1068:9862 (damage: killed by hits or wounds) */
+void game_player_crash(game_t *g, bool from_air);
+
 /* HUD messages (hud_message_4s / _n): text shown in the HUD message line for `seconds`. */
 void game_message(const char *text, int seconds);
 
