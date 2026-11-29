@@ -1,0 +1,23 @@
+Sturmovik - a reimplementation of the DOS flight sim "Su-25 Stormovik" (EA, 1990)
+=================================================================================
+
+This package contains only the program. You need the original game's files.
+
+1. Copy the files of your original Su-25 Stormovik installation (SU25.EXE and
+   SU25.0 .. SU25.6) into the su25/ folder next to the program.
+   (Or put them anywhere and start with:  ./sturmovik --data /path/to/su25)
+
+2. Run it:   ./sturmovik
+   Add --modern for higher resolution, widescreen, a longer view distance and
+   smoother frames (README-project.md, "Modern display", lists every option).
+
+In flight, F12 shows the keys. Gamepads and flight sticks work; controls can be
+changed in ~/.config/sturmovik/settings.ini, which is written on the first run.
+Saves are kept in ~/.config/sturmovik/su25.cfg.
+
+Requirements: Linux x86_64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12,
+Fedora 36 or later), X11 or Wayland, and ALSA/PulseAudio/PipeWire for sound.
+SDL3 is built in.
+
+Licences of the bundled libraries are in licenses/.
+Project page: https://github.com/paran01d/sturmovik

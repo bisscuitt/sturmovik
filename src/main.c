@@ -72,6 +72,7 @@ static void usage(void)
 
 int main(int argc, char **argv)
 {
+    bool data_given = false;
     const char *data = "su25", *shot = NULL, *picname = "LOAD2.PIC", *screen = NULL;
     const char *keys = NULL, *picks = NULL, *cfg = NULL, *place = NULL;
     const char *end = "ctrlq", *hooks = NULL, *dpicks = NULL;
@@ -88,7 +89,7 @@ int main(int argc, char **argv)
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--play-song") || !strcmp(argv[i], "--sfx")) return soundtool_main(argc, argv);
     for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i];
+        if (!strcmp(argv[i], "--data") && i + 1 < argc) data = argv[++i], data_given = true;
         else if (!strcmp(argv[i], "--headless")) headless = true;
         else if (!strcmp(argv[i], "--pic") && i + 1 < argc) picname = argv[++i];
         else if (!strcmp(argv[i], "--screen") && i + 1 < argc) screen = argv[++i];
@@ -136,6 +137,14 @@ int main(int argc, char **argv)
     /* settings.ini: interactive runs use the default file; headless/scripted runs only --settings */
     settings_init(settings_file, !(headless || shot));
     save_text_install(); /* [save] text_copy */
+    static char data_next_to_exe[1024];
+    if (!data_given && ea_open(data) != 0) { /* no --data and no ./su25: try su25/ next to the program */
+        const char *base = plat_base_path();
+        if (base) {
+            snprintf(data_next_to_exe, sizeof data_next_to_exe, "%ssu25", base);
+            data = data_next_to_exe;
+        }
+    }
     if (ea_open(data) != 0) {
         fprintf(stderr, "cannot open game archives in '%s' (need original SU25.0-SU25.6)\n", data);
         return 1;

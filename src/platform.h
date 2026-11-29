@@ -14,6 +14,8 @@ typedef struct {
 
 /* headless: no window; frames can be dumped with plat_screenshot(). */
 int plat_init(const char *title, int scale, bool headless);
+/* the directory holding the program, with a trailing separator (NULL if unknown) */
+const char *plat_base_path(void);
 void plat_shutdown(void);
 void plat_present(const framebuffer *fb);
 bool plat_poll(int *key_out); /* false when quit requested; *key_out = SDL keycode or 0 */

@@ -96,6 +96,9 @@ tests/run_all.sh --only fm,ai  # chosen suites (--list shows them)
 ```
 The suites compare the port with DOSBox captures of the original (`build/shots`, `build/dosbox-*`) and with the original code run under unicorn, so they need your game data in `su25/`, `build/assets` (`ealib.py extract`) and `build/re/SU25_UNP.EXE` (`unexepack.py`); the emulator suites (fm, collide, sound, weapons, ai) are skipped without unicorn. All Python-using scripts honour `PY` (alias `PYTHON`), defaulting to `.venv/bin/python` if it exists, else `python3`. Per-suite logs go to `build/test-logs/`. For CI, configure with `cmake -DSTURMOVIK_WERROR=ON` to make compiler warnings errors.
 
+## Releases
+Binary packages are built by GitHub Actions (`.github/workflows/release.yml`): pushing a tag `v*` builds a Linux x86_64 package (SDL3 linked statically, glibc 2.35+) and attaches it to a GitHub release; "Run workflow" builds one as an artifact. Packages contain no game data: copy your `SU25.EXE` and `SU25.0`-`SU25.6` into the `su25/` folder next to the program (the game looks there when there is no `./su25` and no `--data`). Locally the same build is `cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DSTURMOVIK_STATIC_SDL=ON -DCMAKE_PREFIX_PATH=<static SDL3 install>`.
+
 ## Controls
 Run `./build/cmake/sturmovik --data su25` and the game starts with the title sequence (any key: the pilot roster; Esc: quit prompt). The roster always comes first, even with a saved pilot (`--no-roster` skips it like the original does when a pilot is already active). Menus show their keys on screen; in flight, **F12** shows the current bindings over the paused game. These are the defaults; every in-flight key, button and axis can be changed in the settings file (see "Settings").
 

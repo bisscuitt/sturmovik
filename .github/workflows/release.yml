@@ -1,0 +1,98 @@
+# Binary release package: a Linux x86_64 build with SDL3 linked statically (it loads X11 /
+# Wayland / ALSA / PulseAudio / PipeWire at run time), packed as a .tar.gz with the docs.
+#   push a tag v*            -> build + GitHub release with the package attached
+#   Actions -> Run workflow  -> build only (the package is a workflow artifact)
+# The package contains no game data: players copy their own SU25 files into su25/.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  SDL_TAG: release-3.4.20
+
+jobs:
+  linux:
+    # the oldest supported runner: the binary then runs on any glibc >= 2.35 distribution
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
+            libxfixes-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols \
+            libegl1-mesa-dev libgl1-mesa-dev libdrm-dev libgbm-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev libudev-dev libdbus-1-dev libibus-1.0-dev
+
+      - name: Cache SDL3
+        id: sdl-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/sdl3
+          key: sdl3-static-${{ env.SDL_TAG }}-ubuntu-22.04
+
+      - name: Build SDL3 (static)
+        if: steps.sdl-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$SDL_TAG" https://github.com/libsdl-org/SDL "$RUNNER_TEMP/sdl-src"
+          cmake -S "$RUNNER_TEMP/sdl-src" -B "$RUNNER_TEMP/sdl-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DSDL_SHARED=OFF -DSDL_STATIC=ON \
+            -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl3"
+          cmake --build "$RUNNER_TEMP/sdl-build"
+          cmake --install "$RUNNER_TEMP/sdl-build"
+
+      - name: Build sturmovik
+        run: |
+          cmake -S . -B build/release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSTURMOVIK_STATIC_SDL=ON -DSTURMOVIK_WERROR=ON \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/sdl3"
+          cmake --build build/release
+          ldd build/release/sturmovik
+
+      - name: Smoke test (no game data needed)
+        run: |
+          out=$(build/release/sturmovik --data /nonexistent --headless 2>&1 || true)
+          echo "$out"
+          grep -q "cannot open game archives" <<<"$out"
+
+      - name: Package
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then VER="${GITHUB_REF_NAME}"; else VER="$(git rev-parse --short HEAD)"; fi
+          NAME="sturmovik-${VER}-linux-x86_64"
+          mkdir -p "dist/$NAME/su25" "dist/$NAME/licenses"
+          cp build/release/sturmovik "dist/$NAME/"
+          strip "dist/$NAME/sturmovik"
+          cp packaging/README-release.txt "dist/$NAME/README.txt"
+          cp README.md "dist/$NAME/README-project.md"
+          cp packaging/su25-README.txt "dist/$NAME/su25/PUT-GAME-FILES-HERE.txt"
+          [ -f LICENSE ] && cp LICENSE "dist/$NAME/licenses/LICENSE"
+          cp third_party/nuked-opl3/LICENSE "dist/$NAME/licenses/Nuked-OPL3.txt"
+          cp "$RUNNER_TEMP/sdl-src/LICENSE.txt" "dist/$NAME/licenses/SDL3.txt" 2>/dev/null \
+            || curl -fsSL "https://raw.githubusercontent.com/libsdl-org/SDL/$SDL_TAG/LICENSE.txt" -o "dist/$NAME/licenses/SDL3.txt"
+          tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
+          (cd dist && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256")
+          echo "PKG=dist/$NAME.tar.gz" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sturmovik-linux-x86_64
+          path: |
+            ${{ env.PKG }}
+            ${{ env.PKG }}.sha256
+
+      - name: GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "$PKG" "$PKG.sha256" \
+            --title "Sturmovik $GITHUB_REF_NAME" --generate-notes
