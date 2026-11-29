@@ -1,8 +1,11 @@
-# Binary release package: a Linux x86_64 build with SDL3 linked statically (it loads X11 /
-# Wayland / ALSA / PulseAudio / PipeWire at run time), packed as a .tar.gz with the docs.
-#   push a tag v*            -> build + GitHub release with the package attached
-#   Actions -> Run workflow  -> build only (the package is a workflow artifact)
-# The package contains no game data: players copy their own SU25 files into su25/.
+# Binary release packages, both with SDL3 linked statically and no game data:
+#   linux    Linux x86_64 (it loads X11 / Wayland / ALSA / PulseAudio / PipeWire at run time), .tar.gz
+#   windows  Windows 10/11 x64, cross-compiled with llvm-mingw (UCRT), .zip, smoke-tested under Wine
+#   release  on tags: one GitHub release with both packages and their .sha256 files
+#
+#   push a tag v*            -> build both + GitHub release with the packages attached
+#   Actions -> Run workflow  -> build only (the packages are workflow artifacts)
+# Players copy their own SU25 files into su25/.
 name: release
 
 on:
@@ -15,13 +18,16 @@ permissions:
 
 env:
   SDL_TAG: release-3.4.20
+  # https://github.com/mstorsjo/llvm-mingw/releases (Clang/LLD, mingw-w64 with the UCRT)
+  LLVM_MINGW_VER: "20261104"
+  LLVM_MINGW_SHA256: 919380403de87dca3c581c2053230cd298af5e891286628ba0613b7fed370926
 
 jobs:
   linux:
     # the oldest supported runner: the binary then runs on any glibc >= 2.35 distribution
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Build dependencies
         run: |
@@ -34,7 +40,7 @@ jobs:
 
       - name: Cache SDL3
         id: sdl-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/sdl3
           key: sdl3-static-${{ env.SDL_TAG }}-ubuntu-22.04
@@ -82,17 +88,132 @@ jobs:
           (cd dist && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256")
           echo "PKG=dist/$NAME.tar.gz" >> "$GITHUB_ENV"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: sturmovik-linux-x86_64
           path: |
             ${{ env.PKG }}
             ${{ env.PKG }}.sha256
 
+  windows:
+    # cross-compiled on Linux; ubuntu-24.04 for its Wine 9 (smoke test)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build dependencies
+        run: |
+          echo "MINGW_ROOT=$RUNNER_TEMP/llvm-mingw" >> "$GITHUB_ENV" # read by cmake/mingw-w64-x86_64.cmake
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build zip xvfb wine64 wine
+
+      - name: Cache llvm-mingw
+        id: mingw-cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/llvm-mingw
+          key: llvm-mingw-${{ env.LLVM_MINGW_VER }}-ucrt-ubuntu-22.04-x86_64
+
+      - name: Download llvm-mingw
+        if: steps.mingw-cache.outputs.cache-hit != 'true'
+        run: |
+          f="llvm-mingw-$LLVM_MINGW_VER-ucrt-ubuntu-22.04-x86_64"
+          curl -fsSL "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW_VER/$f.tar.xz" -o "$RUNNER_TEMP/$f.tar.xz"
+          echo "$LLVM_MINGW_SHA256  $RUNNER_TEMP/$f.tar.xz" | sha256sum -c -
+          mkdir -p "$MINGW_ROOT"
+          tar -C "$MINGW_ROOT" --strip-components=1 -xJf "$RUNNER_TEMP/$f.tar.xz"
+          "$MINGW_ROOT/bin/x86_64-w64-mingw32-clang" --version
+
+      - name: Cache SDL3 (Windows)
+        id: sdl-cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/sdl3-win64
+          key: sdl3-static-${{ env.SDL_TAG }}-llvm-mingw-${{ env.LLVM_MINGW_VER }}-x86_64
+
+      - name: Build SDL3 (static, Windows)
+        if: steps.sdl-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$SDL_TAG" https://github.com/libsdl-org/SDL "$RUNNER_TEMP/sdl-src"
+          cmake -S "$RUNNER_TEMP/sdl-src" -B "$RUNNER_TEMP/sdl-build" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/cmake/mingw-w64-x86_64.cmake" \
+            -DCMAKE_BUILD_TYPE=Release -DSDL_SHARED=OFF -DSDL_STATIC=ON \
+            -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl3-win64"
+          cmake --build "$RUNNER_TEMP/sdl-build"
+          cmake --install "$RUNNER_TEMP/sdl-build"
+
+      - name: Build sturmovik.exe
+        run: |
+          cmake -S . -B build/win64 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake \
+            -DSTURMOVIK_STATIC_SDL=ON -DSTURMOVIK_WERROR=ON \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/sdl3-win64"
+          cmake --build build/win64
+
+      - name: Check imports (system DLLs only)
+        run: |
+          dlls=$("$MINGW_ROOT/bin/llvm-objdump" -p build/win64/sturmovik.exe | sed -n 's/^ *DLL Name: //p' | tr 'A-Z' 'a-z' | sort -u)
+          echo "$dlls"
+          bad=$(grep -vxE 'kernel32\.dll|user32\.dll|gdi32\.dll|winmm\.dll|advapi32\.dll|ole32\.dll|oleaut32\.dll|setupapi\.dll|shell32\.dll|imm32\.dll|version\.dll|api-ms-win-crt-[a-z0-9-]+\.dll' <<<"$dlls" || true)
+          if [ -n "$bad" ]; then echo "unexpected DLL imports: $bad"; exit 1; fi
+
+      - name: Smoke test under Wine (no game data needed)
+        run: |
+          . tools/wine-env.sh start
+          out=$(wine build/win64/sturmovik.exe --data 'C:\nonexistent' --headless 2>&1 || true)
+          echo "$out"
+          tools/wine-env.sh stop
+          grep -q "cannot open game archives" <<<"$out"
+
+      - name: Package
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then VER="${GITHUB_REF_NAME}"; else VER="$(git rev-parse --short HEAD)"; fi
+          NAME="sturmovik-${VER}-windows-x86_64"
+          crlf() { sed 's/\r*$/\r/' "$1" > "$2"; } # Notepad-friendly text files
+          mkdir -p "dist/$NAME/su25" "dist/$NAME/licenses"
+          cp build/win64/sturmovik.exe "dist/$NAME/"
+          "$MINGW_ROOT/bin/llvm-strip" "dist/$NAME/sturmovik.exe"
+          crlf packaging/README-release-windows.txt "dist/$NAME/README.txt"
+          cp README.md "dist/$NAME/README-project.md"
+          crlf packaging/su25-README.txt "dist/$NAME/su25/PUT-GAME-FILES-HERE.txt"
+          crlf LICENSE "dist/$NAME/licenses/LICENSE.txt"
+          crlf third_party/nuked-opl3/LICENSE "dist/$NAME/licenses/Nuked-OPL3.txt"
+          if [ -f "$RUNNER_TEMP/sdl-src/LICENSE.txt" ]; then crlf "$RUNNER_TEMP/sdl-src/LICENSE.txt" "dist/$NAME/licenses/SDL3.txt"
+          else curl -fsSL "https://raw.githubusercontent.com/libsdl-org/SDL/$SDL_TAG/LICENSE.txt" -o "$RUNNER_TEMP/SDL3.txt" \
+            && crlf "$RUNNER_TEMP/SDL3.txt" "dist/$NAME/licenses/SDL3.txt"; fi
+          # statically linked runtime: the mingw-w64 CRT and LLVM compiler-rt builtins
+          crlf "$MINGW_ROOT/x86_64-w64-mingw32/share/mingw32/COPYING.MinGW-w64-runtime.txt" "dist/$NAME/licenses/mingw-w64-runtime.txt"
+          crlf "$MINGW_ROOT/LICENSE.TXT" "dist/$NAME/licenses/LLVM.txt"
+          (cd dist && zip -9 -r -X "$NAME.zip" "$NAME" && sha256sum "$NAME.zip" > "$NAME.zip.sha256")
+          unzip -l "dist/$NAME.zip"
+          echo "PKG=dist/$NAME.zip" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sturmovik-windows-x86_64
+          path: |
+            ${{ env.PKG }}
+            ${{ env.PKG }}.sha256
+
+  release:
+    # one release for both packages, created once both jobs have succeeded
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+
       - name: GitHub release
-        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "$PKG" "$PKG.sha256" \
-            --title "Sturmovik $GITHUB_REF_NAME" --generate-notes
+          ls -l dist
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --title "Sturmovik $GITHUB_REF_NAME" --generate-notes --verify-tag
+          fi

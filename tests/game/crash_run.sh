@@ -4,7 +4,7 @@
 #   tests/game/crash_run.sh [OUTDIR]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN="$ROOT/build/cmake/sturmovik"
+BIN="${BIN:-$ROOT/build/cmake/sturmovik}"
 OUT="${1:-$(mktemp -d)}"
 mkdir -p "$OUT"
 Z="0,0,0,0,0,0,0,0,0,0,0,0"

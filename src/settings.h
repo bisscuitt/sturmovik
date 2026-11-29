@@ -1,5 +1,5 @@
 /* Settings file (port addition, not in the original): a small ini reader/writer and the game's
- * settings.ini ($XDG_CONFIG_HOME/sturmovik/settings.ini, or --settings FILE).
+ * settings.ini (plat_config_dir()/settings.ini, or --settings FILE).
  *
  * Format: "[section]" lines, "key = value" lines, comments are lines starting with ';' or '#'.
  * Section and key names are case-insensitive; values are trimmed. A missing file or key means
@@ -45,7 +45,7 @@ bool settings_bool(const char *section, const char *key, bool def);
 const char *settings_str(const char *section, const char *key, const char *def);
 /* the commented default file */
 void settings_write_defaults(FILE *f);
-/* $XDG_CONFIG_HOME/sturmovik/NAME (or ~/.config/sturmovik/NAME) into buf */
+/* plat_config_dir()/NAME into buf ($XDG_CONFIG_HOME/sturmovik, ~/.config/sturmovik, %APPDATA%\sturmovik) */
 void settings_config_path(char *buf, size_t n, const char *name);
 void settings_mkdirs(const char *path); /* create the parent directories of path */
 

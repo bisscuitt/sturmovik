@@ -37,7 +37,7 @@ extern modern_opts g_modern;
  * --modern (preset), --classic (everything original, ignore the settings file), --window WxH,
  * --fullscreen, --interp-alpha A (headless test aid) */
 bool modern_arg(int argc, char **argv, int *i);
-/* the settings file $XDG_CONFIG_HOME/sturmovik/modern.cfg (key = value lines: res, aspect,
+/* the settings file plat_config_dir()/modern.cfg (key = value lines: res, aspect,
  * view_dist, interp, window, fullscreen, modern); for interactive runs, before the command line
  * options are applied (call modern_args_apply after it) */
 void modern_load_settings(void);

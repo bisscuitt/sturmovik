@@ -12,7 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
+#include "compat.h"
 
 #include "ealib.h"
 #include "exe.h"

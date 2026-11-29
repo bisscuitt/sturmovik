@@ -188,7 +188,7 @@ static void text_copy(const uint8_t *bin, const char *path)
     if (!settings_bool("save", "text_copy", false)) return;
     char p[1040];
     snprintf(p, sizeof p, "%s.txt", path);
-    FILE *t = fopen(p, "w");
+    FILE *t = fopen(p, "wb");
     if (!t) return;
     save_text_write(bin, t);
     fclose(t);
@@ -214,7 +214,7 @@ int save_export(const char *cfg, const char *txt)
     }
     if (n > CFG_SIZE) fprintf(stderr, "%s: longer than %d bytes; the rest (ignored by the game) is not exported\n", cfg, CFG_SIZE);
     if (b[0] != 0xbb) fprintf(stderr, "%s: magic is 0x%02x, not 0xbb (the game will not load it)\n", cfg, b[0]);
-    FILE *o = strcmp(txt, "-") ? fopen(txt, "w") : stdout;
+    FILE *o = strcmp(txt, "-") ? fopen(txt, "wb") : stdout;
     if (!o) {
         fprintf(stderr, "cannot write %s\n", txt);
         return 1;

@@ -4,16 +4,15 @@
  *   sturmovik --sfx ID[,A,B] [--wav OUT.wav] [--seconds S]
  *   common: [--data DIR] [--device adlib|pc] [--log REGS.txt]
  *
- * Without --wav the sound goes to the default SDL audio device.  --log writes every OPL
+ * Without --wav the sound goes to the default audio device (platform.h).  --log writes every OPL
  * register write (or PIT/speaker change) as "tick reg value" lines, the format
  * tests/sound/drvtrace.py produces from the same driver under unicorn. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include <SDL3/SDL.h>
-
 #include "ealib.h"
+#include "platform.h"
 #include "sound.h"
 
 static void put32(FILE *f, uint32_t v) { fputc(v & 0xff, f), fputc(v >> 8 & 0xff, f), fputc(v >> 16 & 0xff, f), fputc(v >> 24, f); }
@@ -80,12 +79,12 @@ int soundtool_main(int argc, char **argv)
         if (!sound_audio_open()) return 1;
         if (want_song) sound_song_play(song);
         else sfx_play_args(id, a, b);
-        uint64_t t0 = SDL_GetTicks();
-        while (SDL_GetTicks() - t0 < (uint64_t)(seconds * 1000)) {
-            SDL_Delay(50);
+        uint64_t t0 = plat_ticks_ms();
+        while (plat_ticks_ms() - t0 < (uint64_t)(seconds * 1000)) {
+            plat_delay(50);
             if (want_song ? (int)sound_song_loops() >= loops : !sfx_busy()) break;
         }
-        SDL_Delay(300);
+        plat_delay(300);
         sound_shutdown();
         ea_close();
         return 0;

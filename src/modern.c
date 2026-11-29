@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "platform.h"
+
 modern_opts g_modern = {1, MODERN_ASPECT_ORIGINAL, 4.0 / 3.0, 1.0, false, 0, 0, false, -1.0};
 
 /* command-line values (unset: 0 / -1), applied over the settings file */
@@ -83,17 +85,15 @@ bool modern_arg(int argc, char **argv, int *i)
 
 static const char *settings_path(void)
 {
-    static char p[512];
-    const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
-    if (x && *x) snprintf(p, sizeof p, "%s/sturmovik/modern.cfg", x);
-    else snprintf(p, sizeof p, "%s/.config/sturmovik/modern.cfg", h ? h : ".");
+    static char p[1024];
+    plat_config_path(p, sizeof p, "modern.cfg");
     return p;
 }
 
 void modern_load_settings(void)
 {
     if (A.classic) return;
-    FILE *f = fopen(settings_path(), "r");
+    FILE *f = fopen(settings_path(), "rb");
     if (!f) return;
     char line[256];
     modern_opts o = g_modern;

@@ -6,13 +6,13 @@
  * call_driver_far 2cc5:060f as far cdecl fn(int fn, int a, int b, int c). */
 #include "sound.h"
 
-#include <SDL3/SDL.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "ealib.h"
+#include "platform.h"
 #include "x86.h"
 #include "../third_party/nuked-opl3/opl3.h"
 
@@ -60,9 +60,12 @@ static struct {
     double frac;
     uint32_t tick;
     FILE *log;
-    /* output */
-    SDL_AudioStream *stream;
-    SDL_Mutex *mtx;
+    /* real-time output: the rest of the last rendered tick, handed out by audio_fill */
+    int16_t carry[1024];
+    int carry_n, carry_pos;
+    /* hardware seam (sound_set_port_hook) */
+    sound_port_hook hook;
+    void *hook_user;
     /* sound_update_frame state DS:b8b6..b8ca, DS:e775, DS:2cc0 */
     int st_ir_lock, st_ir_msl, st_mech, st_radar_lock, st_radar_msl, st_subj_engine, st_rotor;
     int32_t mech_until;
@@ -70,14 +73,9 @@ static struct {
     int subj_heading;
 } S;
 
-static void lock(void)
-{
-    if (S.mtx) SDL_LockMutex(S.mtx);
-}
-static void unlock(void)
-{
-    if (S.mtx) SDL_UnlockMutex(S.mtx);
-}
+/* the audio device's lock (platform.h): excludes audio_fill on the device thread */
+static void lock(void) { plat_audio_lock(); }
+static void unlock(void) { plat_audio_unlock(); }
 
 static uint16_t drv_word(uint16_t off) { return (uint16_t)(S.cpu.mem[x86_lin(S.entry_seg, off)] | S.cpu.mem[x86_lin(S.entry_seg, off) + 1] << 8); }
 
@@ -90,9 +88,14 @@ static uint8_t port_in(void *u, uint16_t port)
     return 0xff;
 }
 
+/* Every OUT of the driver comes through here: the AdLib pair 0x388 (address) / 0x389 (data),
+ * PIT channel 2 (0x42 data, 0x43 command) and the speaker gate 0x61. This is the seam for a
+ * real-hardware backend (an OPL2 at 0x388/0x389, the PC speaker): its hook sees the writes
+ * first, in driver order, and may take them over. Without a hook they go to the emulation. */
 static void port_out(void *u, uint16_t port, uint8_t v)
 {
     (void)u;
+    if (S.hook && S.hook(S.hook_user, port, v)) return;
     switch (port) {
     case 0x388: S.opl_addr = v; break;
     case 0x389:
@@ -171,7 +174,6 @@ bool sound_init(int device)
     S.port61 = 0;
     S.pit_hi_next = false;
     S.tick = 0;
-    if (!S.mtx) S.mtx = SDL_CreateMutex();
     lock();
     drv_call_raw(0x12, 0, 0, 0);
     /* AdLib register-write delay from cpu_benchmark: clamp(x - 0x14, 0, 0xe) + 6.  Only the
@@ -387,51 +389,50 @@ void sound_log_writes(const char *path)
 {
     lock();
     if (S.log) fclose(S.log);
-    S.log = path ? fopen(path, "w") : NULL;
+    S.log = path ? fopen(path, "wb") : NULL;
     unlock();
 }
 
-/* ---- SDL3 output: the audio thread runs the ticks ---- */
-static void SDLCALL audio_cb(void *u, SDL_AudioStream *st, int additional, int total)
+/* ---- real-time output (platform.h plat_audio_*): the device thread runs the ticks ---- */
+/* Called with the audio lock held. Ticks are rendered whole (about 172 samples); what the
+ * device does not take now is kept for its next call. */
+static void audio_fill(void *u, int16_t *out, int frames)
 {
     (void)u;
-    (void)total;
-    int16_t buf[1024];
-    while (additional > 0) {
-        lock();
-        int n = S.cpu_ok ? render_tick_locked(buf) : 0;
-        unlock();
-        if (n == 0) {
-            n = 172;
-            memset(buf, 0, sizeof(int16_t) * (size_t)n);
+    while (frames > 0) {
+        if (S.carry_pos >= S.carry_n) {
+            S.carry_pos = 0;
+            S.carry_n = S.cpu_ok ? render_tick_locked(S.carry) : 0;
+            if (S.carry_n == 0) { /* no driver: one tick's worth of silence */
+                S.carry_n = 172;
+                memset(S.carry, 0, sizeof(int16_t) * (size_t)S.carry_n);
+            }
         }
-        SDL_PutAudioStreamData(st, buf, n * (int)sizeof(int16_t));
-        additional -= n * (int)sizeof(int16_t);
+        int k = S.carry_n - S.carry_pos;
+        if (k > frames) k = frames;
+        memcpy(out, S.carry + S.carry_pos, sizeof(int16_t) * (size_t)k);
+        S.carry_pos += k;
+        out += k;
+        frames -= k;
     }
 }
 
 bool sound_audio_open(void)
 {
-    if (S.stream) return true;
-    if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
-        fprintf(stderr, "sound: SDL audio: %s\n", SDL_GetError());
-        return false;
-    }
-    SDL_AudioSpec spec = {SDL_AUDIO_S16, 1, RATE};
-    S.stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, audio_cb, NULL);
-    if (!S.stream) {
-        fprintf(stderr, "sound: SDL audio: %s\n", SDL_GetError());
-        return false;
-    }
-    SDL_ResumeAudioStreamDevice(S.stream);
-    return true;
+    lock(); /* (a no-op unless a device is already open) */
+    S.carry_n = S.carry_pos = 0;
+    unlock();
+    return plat_audio_open(RATE, 1, audio_fill, NULL);
 }
 
-void sound_audio_close(void)
+void sound_audio_close(void) { plat_audio_close(); }
+
+void sound_set_port_hook(sound_port_hook hook, void *user)
 {
-    if (!S.stream) return;
-    SDL_DestroyAudioStream(S.stream);
-    S.stream = NULL;
+    lock();
+    S.hook = hook;
+    S.hook_user = user;
+    unlock();
 }
 
 /* ---- game-side logic (segment 3402) ---- */

@@ -2,6 +2,7 @@
 #ifndef SU_PLATFORM_H
 #define SU_PLATFORM_H
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define SCREEN_W 320
@@ -60,5 +61,35 @@ void plat_window_size(int *w, int *h);
 bool plat_is_headless(void);
 int plat_refresh_hz(void);   /* the display's refresh rate (60 if unknown) */
 uint64_t plat_ticks_ns(void);
+
+/* ---- audio device (platform_sdl.c: an SDL3 audio stream) --------------------------------
+ * sound.c only produces samples; the device side lives here so that another backend (raw
+ * Win32 waveOut / DirectSound) can replace it. fill(user, out, frames) writes exactly `frames`
+ * frames of interleaved signed 16-bit samples at `rate`; the backend calls it on its own
+ * thread with the audio lock held. plat_audio_lock/unlock exclude it from the game thread
+ * (they nest; while no device is open they do nothing). Headless runs never open a device. */
+typedef void (*plat_audio_fill)(void *user, int16_t *out, int frames);
+bool plat_audio_open(int rate, int channels, plat_audio_fill fill, void *user);
+void plat_audio_close(void);
+void plat_audio_lock(void);
+void plat_audio_unlock(void);
+
+/* ---- OS services (platform_os.c: POSIX / Win32, no SDL) ---------------------------------- */
+#ifdef _WIN32
+#define PLAT_SEP "\\"
+#else
+#define PLAT_SEP "/"
+#endif
+/* first thing in main: Windows attaches the GUI program to the console it was started from */
+void plat_os_init(void);
+/* the per-user directory for su25.cfg, settings.ini, modern.cfg (no trailing separator):
+ * Linux $XDG_CONFIG_HOME/sturmovik or ~/.config/sturmovik, Windows %APPDATA%\sturmovik */
+const char *plat_config_dir(void);
+void plat_config_path(char *buf, size_t n, const char *name); /* plat_config_dir()/NAME */
+bool plat_is_sep(char c);              /* '/' (and '\\' on Windows) */
+void plat_mkdirs(const char *path);    /* create the parent directories of path */
+/* a second Ctrl-C / SIGINT / SIGTERM ends the process at once (the first one becomes SDL's
+ * quit event); call after SDL_Init */
+void plat_break_handler_install(void);
 
 #endif

@@ -18,7 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
+#include "compat.h"
 
 #include "ai.h"
 #include "ai_ext.h"
@@ -275,7 +275,7 @@ static int parse_key(const char *a)
 
 static bool load_script(const char *path)
 {
-    FILE *fp = fopen(path, "r");
+    FILE *fp = fopen(path, "rb");
     if (!fp) {
         fprintf(stderr, "cannot read %s\n", path);
         return false;

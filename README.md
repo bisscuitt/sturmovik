@@ -1,6 +1,6 @@
 # Sturmovik: a modern reimplementation of *Su-25 Stormovik* (EA, 1990)
 
-This is a work-in-progress Linux reimplementation of the 1990 DOS flat-shaded flight simulator, guided by reverse engineering of the original program. It was built almost entirely by an AI and has not yet been thoroughly play-tested by humans; see "How this was made".
+This is a work-in-progress reimplementation of the 1990 DOS flat-shaded flight simulator for Linux and Windows, guided by reverse engineering of the original program. It was built almost entirely by an AI and has not yet been thoroughly play-tested by humans; see "How this was made".
 The engine is new code. **It needs your original game files**: put the original `SU25.*` files in `su25/`. They are EA copyright, so none of them are committed here.
 
 ## How this was made: an AI-driven project
@@ -8,7 +8,7 @@ Almost all of this project was done by an AI: Anthropic's Claude (Claude Code, C
 
 The repository owner (paran01d) directed it: picked the goals and priorities, played the builds, reported bugs (with screenshots and descriptions of what the original does), reviewed the results and made the calls on scope, licence and releases. Credit for the engineering belongs mostly to the AI; credit for the original game belongs to its authors at Electronic Arts.
 
-**Not yet thoroughly play-tested by humans.** Most of the checking so far is automated: scripted headless flights, pixel comparisons with DOSBox captures of the original, and the original's own code run under an emulator side by side with the port. Real play so far has been brief, by one person. Expect bugs in things the tests don't cover: whole campaigns, rarer missions and events, controls on other gamepads and joysticks, other Linux setups, and the modern display options.
+**Not yet thoroughly play-tested by humans.** Most of the checking so far is automated: scripted headless flights, pixel comparisons with DOSBox captures of the original, and the original's own code run under an emulator side by side with the port. Real play so far has been brief, by one person. Expect bugs in things the tests don't cover: whole campaigns, rarer missions and events, controls on other gamepads and joysticks, other Linux setups, Windows (so far tested only under Wine), and the modern display options.
 
 If you find something wrong, an issue with details (and ideally a DOSBox comparison) is the most useful thing you can send.
 
@@ -25,6 +25,8 @@ If you find something wrong, an issue with details (and ideally a DOSBox compari
 | `tools/spectrogram.py` | waveform/spectrogram PNG of rendered WAVs |
 | `tests/run_all.sh` | builds and runs every test suite (see "Running the tests") |
 | `tools/setup-test-env.sh` | creates `.venv` with the test requirements (unicorn, pillow) |
+| `cmake/mingw-w64-x86_64.cmake` | CMake toolchain file for the Windows cross build (see "Building for Windows") |
+| `tools/wine-env.sh`, `tools/wine-sturmovik.sh`, `tools/wine-tests.sh` | private headless, silent Wine for testing the Windows build |
 | `tests/sound/` | unicorn reference trace of the original sound drivers, write-stream comparison |
 | `third_party/nuked-opl3/` | Nuked OPL3 by Nuke.YKT, **LGPL-2.1+** (YM3812/OPL2 emulation for the AdLib music) |
 | `docs/` | plan, format specs, RE notes |
@@ -56,7 +58,7 @@ Sound: the original `ADLDRIVE.DRV` / `IBMDRIVE.DRV` code from your archives runs
 ```
 Without `--wav` they play through the default audio device. The vendored Nuked OPL3 is LGPL-2.1-or-later (see `third_party/nuked-opl3/LICENSE`); everything else is project code.
 
-Pilots are saved to `$XDG_CONFIG_HOME/sturmovik/su25.cfg` (`--cfg FILE` to override); the files in `su25/` are never written.
+Pilots are saved to `$XDG_CONFIG_HOME/sturmovik/su25.cfg` (default `~/.config/sturmovik/su25.cfg`; on Windows `%APPDATA%\sturmovik\su25.cfg`; `--cfg FILE` to override); the files in `su25/` are never written.
 The file is the original's binary format (the original game loads it too); for a readable copy:
 ```sh
 ./build/cmake/sturmovik --export-save roster.txt      # su25.cfg (or --cfg FILE) as text, - = stdout
@@ -65,7 +67,7 @@ The file is the original's binary format (the original game loads it too); for a
 The fields are described in the text itself and in `docs/formats/cfg.md`; `[save] text_copy = true` in the settings also writes `su25.cfg.txt` next to the roster whenever the game saves.
 
 ## Settings
-Options the original does not have live in `$XDG_CONFIG_HOME/sturmovik/settings.ini` (`--settings FILE` to use another). The first windowed run writes it with every option at its default, commented; delete a line (or the file) to get the default back. Headless and scripted runs read no settings file unless `--settings` is given, so tests do not depend on yours.
+Options the original does not have live in `$XDG_CONFIG_HOME/sturmovik/settings.ini` (Windows: `%APPDATA%\sturmovik\settings.ini`; `--settings FILE` to use another). The first windowed run writes it with every option at its default, commented; delete a line (or the file) to get the default back. Headless and scripted runs read no settings file unless `--settings` is given, so tests do not depend on yours.
 
 | Section | What |
 |---|---|
@@ -105,8 +107,29 @@ tests/run_all.sh --only fm,ai  # chosen suites (--list shows them)
 ```
 The suites compare the port with DOSBox captures of the original (`build/shots`, `build/dosbox-*`) and with the original code run under unicorn, so they need your game data in `su25/`, `build/assets` (`ealib.py extract`) and `build/re/SU25_UNP.EXE` (`unexepack.py`); the emulator suites (fm, collide, sound, weapons, ai) are skipped without unicorn. All Python-using scripts honour `PY` (alias `PYTHON`), defaulting to `.venv/bin/python` if it exists, else `python3`. Per-suite logs go to `build/test-logs/`. For CI, configure with `cmake -DSTURMOVIK_WERROR=ON` to make compiler warnings errors.
 
+## Building for Windows
+The Windows build (Windows 10/11 x64) is cross-compiled on Linux with a MinGW-w64 toolchain; the release workflow uses [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) 20261104 (UCRT) and SDL3 `release-3.4.20` built statically, so `sturmovik.exe` needs no DLLs besides Windows' own:
+```sh
+TC=$PWD/build/toolchain/llvm-mingw-20261104-ucrt-ubuntu-22.04-x86_64   # unpacked llvm-mingw-20261104-ucrt-ubuntu-22.04-x86_64.tar.xz
+git clone --depth 1 --branch release-3.4.20 https://github.com/libsdl-org/SDL build/sdl-src
+cmake -S build/sdl-src -B build/sdl-build-win64 -G Ninja -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/mingw-w64-x86_64.cmake -DMINGW_ROOT=$TC \
+      -DCMAKE_BUILD_TYPE=Release -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_INSTALL_PREFIX=$PWD/build/sdl3-win64
+cmake --build build/sdl-build-win64 && cmake --install build/sdl-build-win64
+cmake -S . -B build/win64 -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake -DMINGW_ROOT=$TC -DCMAKE_BUILD_TYPE=Release \
+      -DSTURMOVIK_STATIC_SDL=ON -DSTURMOVIK_WERROR=ON -DCMAKE_PREFIX_PATH=$PWD/build/sdl3-win64
+cmake --build build/win64                                               # -> build/win64/sturmovik.exe
+```
+A GCC mingw-w64 works too (`-DMINGW_CC=gcc`, compilers on `PATH` without `MINGW_ROOT`). The program is a GUI program (no console window); started from a command prompt it writes its messages there (`-DSTURMOVIK_WIN_CONSOLE=ON` builds a console program instead). It finds `su25\` next to the `.exe`; settings and saves go to `%APPDATA%\sturmovik\`.
+
+Testing under Wine, headless and silent (a private prefix in `build/wine`, a private Xvfb on `:91`, Wine's audio driver off, `SDL_AUDIO_DRIVER=dummy`, no Mono/Gecko dialogs):
+```sh
+tools/wine-tests.sh                        # the suites against build/win64/sturmovik.exe, plus the pad test as a .exe
+BIN=tools/wine-sturmovik.sh tests/run_all.sh --no-build --only frontend,save   # chosen suites
+. tools/wine-env.sh; wine build/win64/sturmovik.exe --help; tools/wine-env.sh stop
+```
+
 ## Releases
-Binary packages are built by GitHub Actions (`.github/workflows/release.yml`): pushing a tag `v*` builds a Linux x86_64 package (SDL3 linked statically, glibc 2.35+) and attaches it to a GitHub release; "Run workflow" builds one as an artifact. Packages contain no game data: copy your `SU25.EXE` and `SU25.0`-`SU25.6` into the `su25/` folder next to the program (the game looks there when there is no `./su25` and no `--data`). Locally the same build is `cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DSTURMOVIK_STATIC_SDL=ON -DCMAKE_PREFIX_PATH=<static SDL3 install>`.
+Binary packages are built by GitHub Actions (`.github/workflows/release.yml`): pushing a tag `v*` builds a Linux x86_64 package (`sturmovik-<ver>-linux-x86_64.tar.gz`, SDL3 linked statically, glibc 2.35+) and a Windows package (`sturmovik-<ver>-windows-x86_64.zip`, Windows 10/11 x64, cross-compiled as above and smoke-tested under Wine), each with a `.sha256`, and attaches them to one GitHub release; "Run workflow" builds both as artifacts. Packages contain no game data: copy your `SU25.EXE` and `SU25.0`-`SU25.6` into the `su25/` folder next to the program (the game looks there when there is no `./su25` and no `--data`). Locally the Linux build is `cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DSTURMOVIK_STATIC_SDL=ON -DCMAKE_PREFIX_PATH=<static SDL3 install>`.
 
 ## Controls
 Run `./build/cmake/sturmovik --data su25` and the game starts with the title sequence (any key: the pilot roster; Esc: quit prompt). The roster always comes first, even with a saved pilot (`--no-roster` skips it like the original does when a pilot is already active). Menus show their keys on screen; in flight, **F12** shows the current bindings over the paused game. These are the defaults; every in-flight key, button and axis can be changed in the settings file (see "Settings").
@@ -160,11 +183,11 @@ Take-off: `5` for full power, wait for speed, tap Down twice to rotate, `g` to r
 | `--classic` | everything original, ignoring the settings file |
 | `--window WxH`, `--fullscreen` | window size / fullscreen |
 
-**F11** in flight switches between the modern and the original display. The same settings can be kept in `$XDG_CONFIG_HOME/sturmovik/modern.cfg` (default `~/.config/sturmovik/modern.cfg`), one `key = value` per line: `modern = 1` (the preset), `res`, `aspect`, `view_dist`, `interp`, `window` (e.g. `1600x900`), `fullscreen`; command-line options override it. The file is read only when playing, never by headless/scripted runs, which use only the options given on their command line. `--view` (the world viewer) takes the same options. Headless screenshots with modern options are the composited hi-res frame (e.g. 1278×600 for `--res 3 --aspect 16:9`).
+**F11** in flight switches between the modern and the original display. The same settings can be kept in `$XDG_CONFIG_HOME/sturmovik/modern.cfg` (default `~/.config/sturmovik/modern.cfg`; Windows `%APPDATA%\sturmovik\modern.cfg`), one `key = value` per line: `modern = 1` (the preset), `res`, `aspect`, `view_dist`, `interp`, `window` (e.g. `1600x900`), `fullscreen`; command-line options override it. The file is read only when playing, never by headless/scripted runs, which use only the options given on their command line. `--view` (the world viewer) takes the same options. Headless screenshots with modern options are the composited hi-res frame (e.g. 1278×600 for `--res 3 --aspect 16:9`).
 
 A flight stick works too: axes 0/1 are the stick, a throttle lever (axis 2, or 3 with a twist rudder) sets the throttle, and the buttons are fire, next target, gear, brakes, weapon −/+, airbrake, waypoint (all of it, and the pad layout above, can be changed under `[gamepad]` / `[joystick]` in the settings). With several controllers connected, pick one with `SU25_PAD=<part of its name>`.
 
 ## Licence
-Copyright (C) 2026 the sturmovik contributors. This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version (`LICENSE`). Bundled: Nuked-OPL3 (LGPL-2.1-or-later, `third_party/nuked-opl3/LICENSE`); release packages also include SDL3 (zlib licence).
+Copyright (C) 2026 the sturmovik contributors. This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version (`LICENSE`). Bundled: Nuked-OPL3 (LGPL-2.1-or-later, `third_party/nuked-opl3/LICENSE`); release packages also include SDL3 (zlib licence); the Windows package also the statically linked mingw-w64 runtime and LLVM compiler-rt builtins (their notices are in its `licenses\`).
 
 Su-25 Stormovik is (C) Electronic Arts. This project ships none of its game files (archives, executable, art, sound or text) and is not affiliated with EA; you need your own copy of the original game to play.

@@ -1,11 +1,8 @@
-#define _POSIX_C_SOURCE 200809L /* sigaction */
 #include "platform.h"
 
 #include <SDL3/SDL.h>
 #include <math.h>
-#include <signal.h>
 #include <stdio.h>
-#include <unistd.h>
 
 #include "controls.h"
 
@@ -24,26 +21,6 @@ static void pad_open_first(void);
 static bool pad_device_event(const SDL_Event *e);
 static int pad_event_code(const SDL_Event *e, bool menu);
 
-/* SDL turns SIGINT/SIGTERM into a quit event, which only works while the game polls input.
- * A second signal ends the process at once, so a stuck loop can still be Ctrl-C'd. */
-static struct sigaction g_sdl_sigint, g_sdl_sigterm;
-static volatile sig_atomic_t g_signals;
-static void on_signal(int sig)
-{
-    if (++g_signals >= 2) _exit(128 + sig);
-    const struct sigaction *prev = sig == SIGINT ? &g_sdl_sigint : &g_sdl_sigterm;
-    if (!(prev->sa_flags & SA_SIGINFO) && prev->sa_handler != SIG_DFL && prev->sa_handler != SIG_IGN) prev->sa_handler(sig);
-    else _exit(128 + sig);
-}
-static void install_signal_fallback(void)
-{
-    struct sigaction sa = {0};
-    sa.sa_handler = on_signal;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGINT, &sa, &g_sdl_sigint);
-    sigaction(SIGTERM, &sa, &g_sdl_sigterm);
-}
-
 const char *plat_base_path(void) { return SDL_GetBasePath(); }
 
 int plat_init(const char *title, int scale, bool headless)
@@ -57,7 +34,7 @@ int plat_init(const char *title, int scale, bool headless)
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return -1;
     }
-    install_signal_fallback();
+    plat_break_handler_install(); /* platform_os.c: a second Ctrl-C ends the process at once */
     if (headless) return 0;
     SDL_InitSubSystem(SDL_INIT_GAMEPAD | SDL_INIT_JOYSTICK); /* optional: pads/flight sticks */
     int ww = g_win_w > 0 ? g_win_w : SCREEN_W * scale, wh = g_win_h > 0 ? g_win_h : SCREEN_H * scale * 6 / 5;
@@ -75,6 +52,7 @@ int plat_init(const char *title, int scale, bool headless)
 
 void plat_shutdown(void)
 {
+    plat_audio_close();
     if (g_pad) SDL_CloseGamepad(g_pad);
     if (g_joy) SDL_CloseJoystick(g_joy);
     g_pad = NULL;
@@ -596,4 +574,65 @@ int plat_screenshot(const framebuffer *fb, const char *path)
     for (int i = 0; i < SCREEN_W * SCREEN_H; i++) fwrite(fb->palette + fb->pixels[i] * 3, 1, 3, f);
     fclose(f);
     return 0;
+}
+
+/* ---- audio: an SDL3 audio stream; its callback pulls the samples from the fill function ---- */
+static SDL_AudioStream *g_audio;
+static plat_audio_fill g_audio_fill;
+static void *g_audio_user;
+static int g_audio_channels;
+
+static void SDLCALL audio_cb(void *u, SDL_AudioStream *st, int additional, int total)
+{
+    (void)u;
+    (void)total;
+    /* SDL holds the stream's lock during the callback: plat_audio_lock takes the same lock */
+    int16_t buf[1024];
+    int frame_bytes = (int)sizeof(int16_t) * g_audio_channels;
+    int max_frames = (int)(sizeof buf / sizeof buf[0]) / g_audio_channels;
+    while (additional > 0) {
+        int n = (additional + frame_bytes - 1) / frame_bytes;
+        if (n > max_frames) n = max_frames;
+        g_audio_fill(g_audio_user, buf, n);
+        SDL_PutAudioStreamData(st, buf, n * frame_bytes);
+        additional -= n * frame_bytes;
+    }
+}
+
+bool plat_audio_open(int rate, int channels, plat_audio_fill fill, void *user)
+{
+    if (g_audio) return true;
+    if (!fill || channels < 1 || channels > 2) return false;
+    if (!SDL_WasInit(SDL_INIT_AUDIO) && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+        fprintf(stderr, "sound: SDL audio: %s\n", SDL_GetError());
+        return false;
+    }
+    g_audio_fill = fill;
+    g_audio_user = user;
+    g_audio_channels = channels;
+    SDL_AudioSpec spec = {SDL_AUDIO_S16, channels, rate};
+    g_audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, audio_cb, NULL);
+    if (!g_audio) {
+        fprintf(stderr, "sound: SDL audio: %s\n", SDL_GetError());
+        return false;
+    }
+    SDL_ResumeAudioStreamDevice(g_audio);
+    return true;
+}
+
+void plat_audio_close(void)
+{
+    if (!g_audio) return;
+    SDL_DestroyAudioStream(g_audio); /* stops the device; waits for a running callback */
+    g_audio = NULL;
+}
+
+void plat_audio_lock(void)
+{
+    if (g_audio) SDL_LockAudioStream(g_audio);
+}
+
+void plat_audio_unlock(void)
+{
+    if (g_audio) SDL_UnlockAudioStream(g_audio);
 }

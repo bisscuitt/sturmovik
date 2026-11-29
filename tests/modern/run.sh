@@ -17,7 +17,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$ROOT/tests/pyenv.sh"
-BIN="$ROOT/build/cmake/sturmovik"
+BIN="${BIN:-$ROOT/build/cmake/sturmovik}"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 D="$ROOT/su25"

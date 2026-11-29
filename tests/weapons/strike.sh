@@ -6,7 +6,7 @@
 # AT-6 missiles from 1500 units scores a guided hit. Frames go to $WTEST_DIR (default build/wtest).
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN="$ROOT/build/cmake/sturmovik"
+BIN="${BIN:-$ROOT/build/cmake/sturmovik}"
 OUT="${WTEST_DIR:-$ROOT/build/wtest}"
 mkdir -p "$OUT"
 Z="0,0,0,0,0,0,0,0,0,0,0,0"
