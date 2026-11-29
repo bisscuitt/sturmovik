@@ -1,6 +1,9 @@
 Sturmovik - a reimplementation of the DOS flight sim "Su-25 Stormovik" (EA, 1990)
 =================================================================================
 
+This project was built almost entirely by an AI (Anthropic's Claude), directed
+and play-tested by the repository owner; README-project.md has the details.
+
 This package contains only the program. You need the original game's files.
 
 1. Copy the files of your original Su-25 Stormovik installation (SU25.EXE and
