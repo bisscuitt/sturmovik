@@ -34,7 +34,6 @@
 
 static bool g_done;          /* hwsound_setup ran */
 static bool g_opl, g_spk;    /* the hook takes the OPL / the PC speaker ports */
-static bool g_opl3;
 static bool g_reset_registered;
 
 /* ---- port access: direct IN/OUT (Windows 9x) or inpout32.dll (NT) ---------------------- */
@@ -247,8 +246,11 @@ void hwsound_setup(void)
     } else {
         g_opl = opl_detect(&opl3);
     }
-    g_opl3 = opl3;
-    if (g_opl) fprintf(stderr, "sound: real %s at 0x388 (%s): AdLib music and effects play on it\n", g_opl3 ? "OPL3" : "OPL2", how);
+    (void)opl3;
+    /* Only OPL2 registers are ever written (bank 0 through 0x388/0x389: the hook sees no other
+     * ports), so an OPL3 is driven as an OPL2. OPL2 or OPL3 is not reported: the usual hint, status
+     * bits 1-2 (set on a real OPL2, clear on an OPL3), reads 0 on emulated OPL2s such as QEMU's. */
+    if (g_opl) fprintf(stderr, "sound: real OPL2-compatible FM chip at 0x388 (%s): AdLib music and effects play on it\n", how);
     else fprintf(stderr, "sound: no OPL answers at 0x388 (%s): AdLib is emulated\n", how);
     /* the speaker cannot be detected: real only when asked for */
     g_spk = on && io_ok;

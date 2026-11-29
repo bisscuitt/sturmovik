@@ -9,8 +9,13 @@
 # Looked up at run time with GetProcAddress (not imports, also verified on both lists unless noted):
 #   ddraw.dll!DirectDrawCreate  dsound.dll!DirectSoundCreate  shell32.dll!SHGetSpecialFolderPathA
 #   kernel32.dll!AttachConsole (XP only; skipped on 98)  inpout32.dll!Out32 / Inp32 (third party)
+gdi32.dll!CreatePalette
+gdi32.dll!DeleteObject
 gdi32.dll!GetDeviceCaps
 gdi32.dll!PatBlt
+gdi32.dll!RealizePalette
+gdi32.dll!SelectPalette
+gdi32.dll!SetPaletteEntries
 gdi32.dll!SetStretchBltMode
 gdi32.dll!StretchDIBits
 kernel32.dll!CloseHandle

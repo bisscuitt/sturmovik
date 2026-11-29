@@ -227,6 +227,17 @@ static struct {
     BITMAPINFOHEADER h;
     RGBQUAD colors[256];
 } g_bmi;
+/* the same header with palette indices (DIB_PAL_COLORS) for desktops with 256 colours or fewer */
+static struct {
+    BITMAPINFOHEADER h;
+    WORD index[256];
+} g_bmi_pal;
+/* 8-bit desktops: a logical palette from the game palette (PC_NOCOLLAPSE: as many own system
+ * palette entries as Windows gives besides its 20 static colours), selected and realised before
+ * every blit, the DIB pixels naming its entries; WM_QUERYNEWPALETTE / WM_PALETTECHANGED realise
+ * it again when the focus or another program's palette changes the system palette */
+static HPALETTE g_hpal;
+static uint8_t g_hpal_rgb[768];
 static uint8_t *g_dib;       /* the last frame, bottom-up rows of DWORD-aligned stride */
 static size_t g_dib_size;
 static int g_pic_w, g_pic_h; /* its size */
@@ -243,6 +254,31 @@ static void letterbox(int w, int h, int cw, int ch, RECT *r)
     if (dh > ch) dh = ch, dw = (int)((long long)ch * w / ah);
     r->left = (cw - dw) / 2, r->top = (ch - dh) / 2;
     r->right = r->left + dw, r->bottom = r->top + dh;
+}
+
+static bool palette_display(HDC dc) { return (GetDeviceCaps(dc, RASTERCAPS) & RC_PALETTE) != 0; }
+
+/* the logical palette of the current game palette (created or updated), NULL on failure */
+static HPALETTE game_palette(void)
+{
+    const uint8_t *pal = g_hpal_rgb;
+    struct {
+        WORD version, n;
+        PALETTEENTRY e[256];
+    } lp;
+    lp.version = 0x300, lp.n = 256;
+    for (int i = 0; i < 256; i++) lp.e[i] = (PALETTEENTRY){pal[i * 3], pal[i * 3 + 1], pal[i * 3 + 2], PC_NOCOLLAPSE};
+    if (!g_hpal) g_hpal = CreatePalette((LOGPALETTE *)&lp);
+    else SetPaletteEntries(g_hpal, 0, 256, lp.e);
+    return g_hpal;
+}
+
+/* select and realise the game palette into dc; returns the realised count (-1 = no palette) */
+static int realize(HDC dc, bool background)
+{
+    if (!g_hpal || !palette_display(dc)) return -1;
+    SelectPalette(dc, g_hpal, background);
+    return (int)RealizePalette(dc);
 }
 
 static void gdi_paint(HDC dc)
@@ -262,8 +298,18 @@ static void gdi_paint(HDC dc)
     if (r.left > 0) PatBlt(dc, 0, r.top, r.left, r.bottom - r.top, BLACKNESS);
     if (r.right < cw) PatBlt(dc, r.right, r.top, cw - r.right, r.bottom - r.top, BLACKNESS);
     SetStretchBltMode(dc, COLORONCOLOR);
-    StretchDIBits(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, 0, 0, g_pic_w, g_pic_h, g_dib,
-                  (const BITMAPINFO *)&g_bmi, DIB_RGB_COLORS, SRCCOPY);
+    if (palette_display(dc) && g_hpal) {
+        HPALETTE old = SelectPalette(dc, g_hpal, FALSE);
+        RealizePalette(dc);
+        g_bmi_pal.h = g_bmi.h;
+        for (int i = 0; i < 256; i++) g_bmi_pal.index[i] = (WORD)i;
+        StretchDIBits(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, 0, 0, g_pic_w, g_pic_h, g_dib,
+                      (const BITMAPINFO *)&g_bmi_pal, DIB_PAL_COLORS, SRCCOPY);
+        if (old) SelectPalette(dc, old, TRUE);
+    } else {
+        StretchDIBits(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, 0, 0, g_pic_w, g_pic_h, g_dib,
+                      (const BITMAPINFO *)&g_bmi, DIB_RGB_COLORS, SRCCOPY);
+    }
 }
 
 static void dd_release(void)
@@ -402,6 +448,10 @@ static void present(const uint8_t *src, int w, int h, const uint8_t *pal)
     g_bmi.h.biClrUsed = 256;
     for (int i = 0; i < 256; i++) g_bmi.colors[i] = (RGBQUAD){pal[i * 3 + 2], pal[i * 3 + 1], pal[i * 3], 0};
     HDC dc = GetDC(g_hwnd);
+    if (dc && palette_display(dc) && (!g_hpal || memcmp(g_hpal_rgb, pal, sizeof g_hpal_rgb))) {
+        memcpy(g_hpal_rgb, pal, sizeof g_hpal_rgb); /* the game palette changed: new logical palette */
+        game_palette();
+    }
     if (dc) {
         gdi_paint(dc);
         ReleaseDC(g_hwnd, dc);
@@ -450,6 +500,15 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         break;
     case WM_ERASEBKGND:
         return 1;
+    case WM_QUERYNEWPALETTE:
+    case WM_PALETTECHANGED: {
+        if (msg == WM_PALETTECHANGED && (HWND)wp == hwnd) return 0;
+        HDC dc = GetDC(hwnd);
+        int n = dc && !g_dd.active ? realize(dc, msg == WM_PALETTECHANGED) : -1;
+        if (dc) ReleaseDC(hwnd, dc);
+        if (n > 0 || msg == WM_PALETTECHANGED) InvalidateRect(hwnd, NULL, FALSE);
+        return msg == WM_QUERYNEWPALETTE ? (n >= 0) : 0;
+    }
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd, &ps);
@@ -1120,6 +1179,8 @@ void plat_shutdown(void)
         g_hwnd = NULL;
     }
     free(g_dib);
+    if (g_hpal) DeleteObject(g_hpal);
+    g_hpal = NULL;
     g_dib = NULL, g_dib_size = 0;
     if (g_timer_period) timeEndPeriod(1);
     g_timer_period = false;
