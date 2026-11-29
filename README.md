@@ -1,12 +1,14 @@
 # Sturmovik: a modern reimplementation of *Su-25 Stormovik* (EA, 1990)
 
-This is a work-in-progress Linux reimplementation of the 1990 DOS flat-shaded flight simulator, guided by reverse engineering of the original program. It was built almost entirely by an AI; see "How this was made".
+This is a work-in-progress Linux reimplementation of the 1990 DOS flat-shaded flight simulator, guided by reverse engineering of the original program. It was built almost entirely by an AI and has not yet been thoroughly play-tested by humans; see "How this was made".
 The engine is new code. **It needs your original game files**: put the original `SU25.*` files in `su25/`. They are EA copyright, so none of them are committed here.
 
 ## How this was made: an AI-driven project
 Almost all of this project was done by an AI: Anthropic's Claude (Claude Code, Claude Opus models), working as a set of coding agents. That covers the reverse engineering of the original program (unpacking, disassembly, Ghidra analysis, file formats), the C code, the test harnesses (DOSBox captures and the unicorn emulator comparisons), the docs and this README. Nearly every commit carries a `Co-Authored-By: Claude` line.
 
 The repository owner (paran01d) directed it: picked the goals and priorities, played the builds, reported bugs (with screenshots and descriptions of what the original does), reviewed the results and made the calls on scope, licence and releases. Credit for the engineering belongs mostly to the AI; credit for the original game belongs to its authors at Electronic Arts.
+
+**Not yet thoroughly play-tested by humans.** Most of the checking so far is automated: scripted headless flights, pixel comparisons with DOSBox captures of the original, and the original's own code run under an emulator side by side with the port. Only a few hours of real play have gone into it, by one person. Expect bugs in things the tests don't cover: whole campaigns, rarer missions and events, controls on other gamepads and joysticks, other Linux setups, and the modern display options.
 
 If you find something wrong, an issue with details (and ideally a DOSBox comparison) is the most useful thing you can send.
 
