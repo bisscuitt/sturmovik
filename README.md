@@ -158,4 +158,4 @@ A flight stick works too: axes 0/1 are the stick, a throttle lever (axis 2, or 3
 ## Licence
 Copyright (C) 2026 the sturmovik contributors. This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version (`LICENSE`). Bundled: Nuked-OPL3 (LGPL-2.1-or-later, `third_party/nuked-opl3/LICENSE`); release packages also include SDL3 (zlib licence).
 
-Su-25 Stormovik is (C) Electronic Arts. This project contains none of its data or code; you need your own copy of the original game to play.
+Su-25 Stormovik is (C) Electronic Arts. This project ships none of its game files (archives, executable, art, sound or text) and is not affiliated with EA; you need your own copy of the original game to play.
