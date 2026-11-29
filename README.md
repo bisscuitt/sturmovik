@@ -154,3 +154,8 @@ Take-off: `5` for full power, wait for speed, tap Down twice to rotate, `g` to r
 **F11** in flight switches between the modern and the original display. The same settings can be kept in `$XDG_CONFIG_HOME/sturmovik/modern.cfg` (default `~/.config/sturmovik/modern.cfg`), one `key = value` per line: `modern = 1` (the preset), `res`, `aspect`, `view_dist`, `interp`, `window` (e.g. `1600x900`), `fullscreen`; command-line options override it. The file is read only when playing, never by headless/scripted runs, which use only the options given on their command line. `--view` (the world viewer) takes the same options. Headless screenshots with modern options are the composited hi-res frame (e.g. 1278×600 for `--res 3 --aspect 16:9`).
 
 A flight stick works too: axes 0/1 are the stick, a throttle lever (axis 2, or 3 with a twist rudder) sets the throttle, and the buttons are fire, next target, gear, brakes, weapon −/+, airbrake, waypoint (all of it, and the pad layout above, can be changed under `[gamepad]` / `[joystick]` in the settings). With several controllers connected, pick one with `SU25_PAD=<part of its name>`.
+
+## Licence
+Copyright (C) 2026 the sturmovik contributors. This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version (`LICENSE`). Bundled: Nuked-OPL3 (LGPL-2.1-or-later, `third_party/nuked-opl3/LICENSE`); release packages also include SDL3 (zlib licence).
+
+Su-25 Stormovik is (C) Electronic Arts. This project contains none of its data or code; you need your own copy of the original game to play.
