@@ -119,7 +119,7 @@ os)
         fi
         for f in $funcs; do
             n=$((n + 1))
-            if ! tr -d '\r' <"$list" | grep -qxF -- "$f"; then echo "  $dll!$f: missing on $arg"; bad=$((bad + 1)); fi
+            if ! tr -d '\r' <"$list" | grep -xF -- "$f" >/dev/null; then echo "  $dll!$f: missing on $arg"; bad=$((bad + 1)); fi
         done
     done
     if [ $bad -gt 0 ]; then echo "$EXE: $bad import(s) missing on $arg"; rc=1

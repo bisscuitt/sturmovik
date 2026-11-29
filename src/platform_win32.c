@@ -72,8 +72,12 @@ uint64_t plat_ticks_ns(void)
     if (g_have_qpc) {
         LARGE_INTEGER t;
         QueryPerformanceCounter(&t);
-        uint64_t d = (uint64_t)(t.QuadPart - g_qp0.QuadPart), f = (uint64_t)g_qpf.QuadPart;
-        return d / f * 1000000000u + d % f * 1000000000u / f;
+        uint64_t d = t.QuadPart > g_qp0.QuadPart ? (uint64_t)(t.QuadPart - g_qp0.QuadPart) : 0, f = (uint64_t)g_qpf.QuadPart;
+        uint64_t ns = d / f * 1000000000u + d % f * 1000000000u / f;
+        static uint64_t last; /* (a QPC that steps back on some multi-CPU XP machines: stay monotonic) */
+        if (ns < last) ns = last;
+        last = ns;
+        return ns;
     }
     return (uint64_t)(DWORD)(timeGetTime() - g_tgt0) * 1000000u;
 }
@@ -195,13 +199,14 @@ static unsigned sdl_key(int sc, bool ext, WPARAM vk, int *scan)
         case 0x5c: return SDLK_RGUI;
         case 0x5d: return SDLK_APPLICATION;
         case 0x37: return SDLK_PRINTSCREEN;
+        case 0x45: return SDLK_NUMLOCKCLEAR; /* (NumLock is extended, Pause is not) */
         default: break;
         }
     }
     /* the rest: the layout's unshifted character (SDL's key codes are the same) */
     if (vk >= 'A' && vk <= 'Z') return (unsigned)(vk - 'A' + 'a');
     if (vk >= '0' && vk <= '9') return (unsigned)vk;
-    UINT ch = MapVirtualKeyA((UINT)vk, 2 /* MAPVK_VK_TO_CHAR */) & 0x7fffffffu; /* (bit 31: dead key) */
+    UINT ch = MapVirtualKeyA((UINT)vk, 2 /* MAPVK_VK_TO_CHAR */) & 0x7fffu; /* (dead key: bit 31 on NT, bit 15 on 9x) */
     if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
     return ch >= 0x20 && ch != 0x7f ? ch : 0;
 }
@@ -322,6 +327,7 @@ static void dd_blit(const uint8_t *src, int w, int h, const uint8_t *pal)
     HRESULT hr = g_dd.prim->lpVtbl->Lock(g_dd.prim, NULL, &sd, DDLOCK_WAIT, NULL);
     if (hr == DDERR_SURFACELOST) {
         g_dd.prim->lpVtbl->Restore(g_dd.prim);
+        memset(g_dd.entries, 0xff, sizeof g_dd.entries);
         hr = g_dd.prim->lpVtbl->Lock(g_dd.prim, NULL, &sd, DDLOCK_WAIT, NULL);
     }
     if (FAILED(hr)) return;
@@ -452,7 +458,14 @@ static LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_ACTIVATEAPP:
-        if (wp && g_dd.active && g_dd.prim) g_dd.prim->lpVtbl->Restore(g_dd.prim);
+        if (g_dd.active && g_dd.prim) {
+            if (wp) {
+                g_dd.prim->lpVtbl->Restore(g_dd.prim);
+                memset(g_dd.entries, 0xff, sizeof g_dd.entries); /* (set the palette again) */
+            } else {
+                ShowWindow(hwnd, SW_MINIMIZE); /* Alt+Tab: do not cover the desktop */
+            }
+        }
         break;
     default: break;
     }
@@ -543,8 +556,8 @@ static void joy_open_first(void)
 {
     if (g_headless || g_joy.id >= 0) return;
     DWORD now = timeGetTime();
-    if ((LONG)(now - g_joy.next_scan) < 0) return;
-    g_joy.next_scan = now + 2000; /* (an absent device can be slow to ask) */
+    if (g_joy.next_scan && (LONG)(now - g_joy.next_scan) < 0) return;
+    g_joy.next_scan = (now + 2000) | 1; /* (an absent device can be slow to ask; 0 = scan now) */
     UINT n = joyGetNumDevs();
     for (UINT id = 0; id < n && id < 16; id++) {
         JOYCAPSA caps;
@@ -594,7 +607,7 @@ static void joy_poll(void)
     g_joy.info_ok = joy_read(g_joy.id, &g_joy.info);
     if (!g_joy.info_ok) { /* unplugged */
         g_joy.id = -1;
-        g_joy.next_scan = timeGetTime() + 2000;
+        g_joy.next_scan = (timeGetTime() + 2000) | 1;
         return;
     }
     DWORD now = g_joy.info.dwButtons, pressed = now & ~g_joy.buttons;
@@ -881,6 +894,12 @@ static unsigned __stdcall ds_thread(void *u)
     DWORD fb = (DWORD)(2 * g_achannels), min_ahead = (DWORD)g_arate * 60 / 1000 * fb, margin = (DWORD)g_arate * 30 / 1000 * fb;
     while (!g_astop) {
         DWORD play, write;
+        DWORD status = 0;
+        if (SUCCEEDED(g_ds.buf->lpVtbl->GetStatus(g_ds.buf, &status)) && (status & DSBSTATUS_BUFFERLOST)) {
+            if (SUCCEEDED(g_ds.buf->lpVtbl->Restore(g_ds.buf))) g_ds.buf->lpVtbl->Play(g_ds.buf, 0, 0, DSBPLAY_LOOPING);
+            Sleep(5);
+            continue;
+        }
         if (FAILED(g_ds.buf->lpVtbl->GetCurrentPosition(g_ds.buf, &play, &write))) {
             Sleep(5);
             continue;
@@ -889,7 +908,7 @@ static unsigned __stdcall ds_thread(void *u)
         DWORD target = cursor_gap + margin > min_ahead ? cursor_gap + margin : min_ahead;
         DWORD ahead = (g_ds.wpos - play + g_ds.size) % g_ds.size;
         if (ahead > g_ds.size / 2 || ahead < cursor_gap) { /* underrun: start again at the write cursor */
-            g_ds.wpos = write;
+            g_ds.wpos = write - write % fb; /* (frame-aligned) */
             ahead = cursor_gap;
         }
         if (ahead < target) {
@@ -1082,7 +1101,7 @@ void plat_audio_close(void)
     InterlockedExchange(&g_astop, 1);
     if (g_athread) {
         if (g_wo.ev) SetEvent(g_wo.ev);
-        WaitForSingleObject(g_athread, 2000);
+        WaitForSingleObject(g_athread, INFINITE); /* (the buffers are freed below) */
         CloseHandle(g_athread);
         g_athread = NULL;
     }

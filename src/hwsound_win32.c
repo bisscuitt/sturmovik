@@ -164,18 +164,18 @@ static bool port_hook(void *user, uint16_t port, uint8_t v)
         port_out(OPL_DATA, v);
         status_reads(35);
         return true;
+    /* the speaker ports are written to the hardware and still passed on (false), so the
+     * emulation keeps the state the driver reads back (port 0x61); its output is discarded in
+     * that mode (the pacer, platform_win32.c) */
     case 0x42: /* PIT channel 2 divisor (lo, hi) */
-        if (!g_spk) return false;
-        port_out(0x42, v);
-        return true;
+        if (g_spk) port_out(0x42, v);
+        return false;
     case 0x43: /* PIT command: only channel 2's; channel 0 is the system timer */
-        if (!g_spk || (v & 0xc0) != 0x80) return false;
-        port_out(0x43, v);
-        return true;
+        if (g_spk && (v & 0xc0) == 0x80) port_out(0x43, v);
+        return false;
     case 0x61: /* speaker gate and data (bits 0-1); the other bits are the system's */
-        if (!g_spk) return false;
-        port_out(0x61, (uint8_t)((port_in(0x61) & ~3u) | (v & 3u)));
-        return true;
+        if (g_spk) port_out(0x61, (uint8_t)((port_in(0x61) & ~3u) | (v & 3u)));
+        return false;
     default: return false;
     }
 }
@@ -240,14 +240,19 @@ void hwsound_setup(void)
         }
         how = "Windows NT, inpout32.dll";
     }
-    bool opl3 = false;
-    g_opl = win9x ? guarded_detect(&opl3) : opl_detect(&opl3);
+    bool opl3 = false, io_ok = true;
+    if (win9x) {
+        g_opl = guarded_detect(&opl3);
+        io_ok = g_faults == 0; /* (a 9x that faults on IN/OUT, e.g. Wine told to be 98: no ports at all) */
+    } else {
+        g_opl = opl_detect(&opl3);
+    }
     g_opl3 = opl3;
     if (g_opl) fprintf(stderr, "sound: real %s at 0x388 (%s): AdLib music and effects play on it\n", g_opl3 ? "OPL3" : "OPL2", how);
     else fprintf(stderr, "sound: no OPL answers at 0x388 (%s): AdLib is emulated\n", how);
     /* the speaker cannot be detected: real only when asked for */
-    g_spk = on;
-    fprintf(stderr, "sound: PC speaker %s\n", g_spk ? "on the real speaker (ports 0x42/0x43/0x61)" : "emulated (hardware = on for the real one)");
+    g_spk = on && io_ok;
+    fprintf(stderr, "sound: PC speaker %s\n", g_spk ? "on the real speaker (ports 0x42/0x43/0x61)" : !io_ok ? "emulated (no port access)" : "emulated (hardware = on for the real one)");
     if (!g_opl && !g_spk) return;
     sound_set_port_hook(port_hook, NULL);
     if (!g_reset_registered) atexit(reset_at_exit);
