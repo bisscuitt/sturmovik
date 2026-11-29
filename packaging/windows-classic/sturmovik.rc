@@ -1,0 +1,26 @@
+// Windows resources of the classic sturmovik.exe (STURMOVIK_BACKEND=win32): version information
+// only. No manifest: Windows 98 ignores one, and the UTF-8 code page key of the Windows 10 build
+// must not be there (the classic build uses the ANSI code page and ...A functions).
+#include <winver.h>
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 0, 1, 0, 0
+PRODUCTVERSION 0, 1, 0, 0
+FILEOS VOS__WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904e4"
+        BEGIN
+            VALUE "FileDescription", "Sturmovik - a reimplementation of Su-25 Stormovik (classic Windows)"
+            VALUE "ProductName", "Sturmovik"
+            VALUE "OriginalFilename", "sturmovik.exe"
+            VALUE "LegalCopyright", "GPL-3.0-or-later, the sturmovik contributors"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1252
+    END
+END

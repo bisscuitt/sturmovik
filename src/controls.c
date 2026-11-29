@@ -1,10 +1,10 @@
 #include "controls.h"
 
-#include <SDL3/SDL_gamepad.h>
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include "compat.h"
+#include "sdl_keys.h"
 
 #include "settings.h"
 

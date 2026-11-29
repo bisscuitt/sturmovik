@@ -6,7 +6,7 @@
  * the built-in default, so callers always pass one.
  *
  * Sections: [keyboard] [gamepad] [joystick] (controls.c), [save] (savetext.c),
- * [video] (reserved for the renderer). Headless runs read no file unless --settings is given. */
+ * [video] (reserved for the renderer), [sound] (hwsound_win32.c). Headless runs read no file unless --settings is given. */
 #ifndef SU_SETTINGS_H
 #define SU_SETTINGS_H
 #include <stdbool.h>

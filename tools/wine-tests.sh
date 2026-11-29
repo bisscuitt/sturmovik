@@ -8,7 +8,11 @@
 #    suites' C harnesses (fm, collide, weapons, ai) and the hud/pad helpers stay native.
 # 2. the gamepad test tests/pad/padtest.c cross-compiled to a .exe (SDL virtual pad), when the
 #    toolchain (MINGW_ROOT, default build/toolchain/llvm-mingw-*) and the static Windows SDL3
-#    (WIN_SDL3, default build/sdl3-win64) are there.
+#    (WIN_SDL3, default build/sdl3-win64) are there. Skipped for the classic build (WIN_EXE built with
+#    STURMOVIK_BACKEND=win32, which has no SDL), or with SKIP_PADTEST=1.
+#
+# The classic Windows 98 / XP build: WIN_EXE=build/win98/sturmovik.exe tools/wine-tests.sh (a 32-bit
+# exe: the win64 prefix runs it through Wine's 32-bit (WoW64) support).
 # Logs: build/test-logs-wine. Wine and its Xvfb are stopped at the end.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,9 +25,11 @@ mkdir -p "$TEST_LOGS"
 BIN="$ROOT/tools/wine-sturmovik.sh" tests/run_all.sh --no-build "$@"
 rc=$?
 
-MINGW_ROOT="${MINGW_ROOT:-$(ls -d "$ROOT"/build/toolchain/llvm-mingw-* 2>/dev/null | head -1)}"
+MINGW_ROOT="${MINGW_ROOT:-$(ls -d "$ROOT"/build/toolchain/llvm-mingw-*-ucrt-* 2>/dev/null | head -1)}"
 WIN_SDL3="${WIN_SDL3:-$ROOT/build/sdl3-win64}"
-if [ -x "$MINGW_ROOT/bin/x86_64-w64-mingw32-clang" ] && [ -f "$WIN_SDL3/lib/libSDL3.a" ]; then
+if [ "${SKIP_PADTEST:-0}" = 1 ] || grep -aq SturmovikClassic "${WIN_EXE:-$ROOT/build/win64/sturmovik.exe}" 2>/dev/null; then
+    echo "padtest.exe     SKIP (classic build: no SDL)"
+elif [ -x "$MINGW_ROOT/bin/x86_64-w64-mingw32-clang" ] && [ -f "$WIN_SDL3/lib/libSDL3.a" ]; then
     echo "== padtest.exe (SDL virtual pad under Wine)"
     out="$ROOT/build/padtest-win"
     mkdir -p "$out"
