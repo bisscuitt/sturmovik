@@ -1,0 +1,128 @@
+; Windows 98 SE unattended setup for the sturmovik test VM.
+; @PRODUCT_KEY@ is substituted at build time from build/vm/product.key.
+[BatchSetup]
+Version=3.0 (32-bit)
+SaveDate=11/29/26
+
+[Version]
+Signature = "$CHICAGO$"
+AdvancedINF=2.5
+
+[Setup]
+Express=1
+InstallDir="C:\WINDOWS"
+InstallType=1
+ProductKey="@PRODUCT_KEY@"
+EBD=0
+ShowEula=0
+ChangeDir=0
+OptionalComponents=1
+Network=1
+System=0
+CCP=0
+CleanBoot=0
+Display=0
+DevicePath=0
+NoDirWarn=1
+TimeZone="GMT"
+Uninstall=0
+VRC=1
+NoPrompt2Boot=1
+NoPrompt=1
+PenWinWarning=0
+MultiLanguage=0
+
+[System]
+Locale=L0409
+Display=0
+
+[NameAndOrg]
+Name="Tester"
+Org="sturmovik"
+Display=0
+
+[Network]
+Display=0
+Clients=
+Protocols=
+Services=
+IgnoreDetectedNetCards=1
+PassThroughAgent=
+ValidateNetCardResources=0
+
+[OptionalComponents]
+"Accessibility Options"=0
+"Accessibility Tools"=0
+"Briefcase"=0
+"Calculator"=1
+"Character Map"=0
+"Clipboard Viewer"=0
+"Desktop Wallpaper"=0
+"Document Templates"=0
+"Games"=0
+"Imaging"=0
+"Mouse Pointers"=0
+"Net Watcher"=0
+"Paint"=1
+"Quick View"=0
+"System Monitor"=0
+"System Resource Meter"=0
+"Windows Scripting Host"=1
+"WordPad"=1
+"Dial-Up Networking"=0
+"Dial-Up Server"=0
+"Direct Cable Connection"=0
+"HyperTerminal"=0
+"Phone Dialer"=0
+"Virtual Private Networking"=0
+"Microsoft Wallet"=0
+"Online Services"=0
+"Web TV for Windows"=0
+"Multilanguage Support"=0
+"Sound and Video Clips"=0
+"Sample Sounds"=0
+"Musica Sound Scheme"=0
+"Jungle Sound Scheme"=0
+"Robotz Sound Scheme"=0
+"Utopia Sound Scheme"=0
+"Media Player"=1
+"Macromedia Shockwave Director"=0
+"Macromedia Shockwave Flash"=0
+"Microsoft NetMeeting"=0
+"Personal Web Server"=0
+"Web Publishing Wizard"=0
+"Desktop Themes"=0
+"Disk compression tools"=0
+"Backup"=0
+"Disk Compression Tools"=0
+"Drive Converter (FAT32)"=0
+"Group policies"=0
+"Maintenance Wizard"=0
+"Additional Screen Savers"=0
+"Flying Windows"=0
+"Screen Savers"=0
+"Microsoft Outlook Express"=0
+"Microsoft Chat 2.5"=0
+"Microsoft FrontPage Express"=0
+"Microsoft VRML 2.0 Viewer"=0
+"Real Audio Player 4.0"=0
+"Internet Connection Sharing"=0
+"Windows 98 Tour"=0
+"Welcome to Windows"=0
+
+[Install]
+AddReg=Sturm.AddReg
+DelReg=Sturm.DelReg
+
+[Sturm.AddReg]
+; run the test harness at every logon
+HKLM,"Software\Microsoft\Windows\CurrentVersion\Run","SturmTest",,"C:\STURM\AUTORUN.BAT"
+; disable write-behind caching so files on D: survive a hard stop
+HKLM,"System\CurrentControlSet\Control\FileSystem","DriveWriteBehind",1,00,00,00,00
+; no screensaver, no welcome, no tips
+HKCU,"Control Panel\Desktop","ScreenSaveActive",,"0"
+HKCU,"Software\Microsoft\Windows\CurrentVersion\Explorer\Tips","Show",1,00,00,00,00
+HKLM,"Software\Microsoft\Windows\CurrentVersion\Applets\Welcome","DontShow",1,01,00,00,00
+
+[Sturm.DelReg]
+HKLM,"Software\Microsoft\Windows\CurrentVersion\Run","Welcome"
