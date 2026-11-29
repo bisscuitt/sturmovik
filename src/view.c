@@ -117,7 +117,7 @@ typedef struct {
 
 static int fly_load_script(const char *path, fly_ev **out)
 {
-    FILE *fp = fopen(path, "r");
+    FILE *fp = fopen(path, "rb");
     if (!fp) return -1;
     int n = 0, cap = 0;
     fly_ev *ev = NULL;
@@ -312,7 +312,7 @@ int view_main(int argc, char **argv)
             return 1;
         }
         if (fly_script && !frames) frames = nfev ? fev[nfev - 1].frame + 500 : 1000;
-        if (csv && (csvf = fopen(csv, "w")))
+        if (csv && (csvf = fopen(csv, "wb")))
             fprintf(csvf, "frame,clock,x,y,z,heading,pitch,roll,status,speed,kts,climb,g,aoa,thrust,throttle,fuel,gear\n");
     }
     uint64_t fly_t0 = 0;

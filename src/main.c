@@ -25,6 +25,13 @@ bool missiontool_debrief(const char *end, const char *hooks, int fate, const cha
 
 static framebuffer g_fb;
 
+/* where su25.cfg / settings.ini live (platform.h plat_config_dir), for the help text */
+#ifdef _WIN32
+#define CFG_DIR "%%APPDATA%%\\sturmovik\\" /* (usage() prints with fprintf) */
+#else
+#define CFG_DIR "$XDG_CONFIG_HOME/sturmovik/"
+#endif
+
 static void usage(void)
 {
     fprintf(stderr,
@@ -44,8 +51,8 @@ static void usage(void)
             "           to --shot. Tokens: a char, \"text\", Enter Esc BS Up Down Left Right PgUp PgDn\n"
             "           Home End KpMinus KpPlus Comma, *N = repeat previous N times\n"
             "  --picks  results for the game's RNG calls, in call order (reproduce a capture)\n"
-            "  --cfg    su25.cfg to load/save (default $XDG_CONFIG_HOME/sturmovik/su25.cfg)\n"
-            "  --settings FILE  settings.ini (default $XDG_CONFIG_HOME/sturmovik/settings.ini, created\n"
+            "  --cfg    su25.cfg to load/save (default " CFG_DIR "su25.cfg)\n"
+            "  --settings FILE  settings.ini (default " CFG_DIR "settings.ini, created\n"
             "           with commented defaults on the first windowed run; headless runs read none\n"
             "           unless this is given)\n"
             "  --export-save FILE  write the pilot roster (--cfg) as readable text (- = stdout)\n"
@@ -82,6 +89,7 @@ int main(int argc, char **argv)
     unsigned seed = 1;
     bool headless = false;
     int intro = -1, protect = 0, roster = -1;
+    plat_os_init();
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--view") || !strcmp(argv[i], "--fly") || !strcmp(argv[i], "--fly-script")) return view_main(argc, argv);
     for (int i = 1; i < argc; i++)
@@ -131,7 +139,7 @@ int main(int argc, char **argv)
         char fb[1024];
         FILE *t = fopen(src, "rb");
         if (t) fclose(t);
-        else if (!cfg) snprintf(fb, sizeof fb, "%s/su25.cfg", data), src = fb; /* as config_load falls back */
+        else if (!cfg) snprintf(fb, sizeof fb, "%s" PLAT_SEP "su25.cfg", data), src = fb; /* as config_load falls back */
         return save_export(src, export_save);
     }
     /* settings.ini: interactive runs use the default file; headless/scripted runs only --settings */

@@ -4,8 +4,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 
+#include "platform.h"
 #include "rng.h"
 
 career g_career;
@@ -23,29 +23,12 @@ static const uint8_t default_loadouts[7][NUM_HARDPOINTS] = {
 static char g_cfg_path[1024];
 static char g_cfg_fallback[1024];
 
-static void mkdirs(const char *path)
-{
-    char tmp[1024];
-    snprintf(tmp, sizeof tmp, "%s", path);
-    for (char *p = tmp + 1; *p; p++)
-        if (*p == '/') {
-            *p = 0;
-            mkdir(tmp, 0755);
-            *p = '/';
-        }
-}
-
 void career_set_paths(const char *cfg_path, const char *datadir)
 {
-    if (cfg_path) {
-        snprintf(g_cfg_path, sizeof g_cfg_path, "%s", cfg_path);
-    } else {
-        const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
-        if (x && *x) snprintf(g_cfg_path, sizeof g_cfg_path, "%s/sturmovik/su25.cfg", x);
-        else snprintf(g_cfg_path, sizeof g_cfg_path, "%s/.config/sturmovik/su25.cfg", h ? h : ".");
-    }
+    if (cfg_path) snprintf(g_cfg_path, sizeof g_cfg_path, "%s", cfg_path);
+    else plat_config_path(g_cfg_path, sizeof g_cfg_path, "su25.cfg");
     g_cfg_fallback[0] = 0;
-    if (datadir) snprintf(g_cfg_fallback, sizeof g_cfg_fallback, "%s/su25.cfg", datadir);
+    if (datadir) snprintf(g_cfg_fallback, sizeof g_cfg_fallback, "%s" PLAT_SEP "su25.cfg", datadir);
 }
 
 const char *career_cfg_path(void) { return g_cfg_path; }
@@ -203,7 +186,7 @@ bool config_save(void)
     b[7] = g_career.b7, b[8] = g_career.easy_landings, b[9] = g_career.b9, b[10] = g_career.flicker;
     pilot_store_current();
     memcpy(b + 11, g_career.slots, sizeof g_career.slots);
-    mkdirs(g_cfg_path);
+    plat_mkdirs(g_cfg_path);
     FILE *f = fopen(g_cfg_path, "wb");
     if (!f) {
         fprintf(stderr, "cannot write %s: %s\n", g_cfg_path, strerror(errno));

@@ -18,7 +18,7 @@ REPO=$(cd "$HERE/../.." && pwd)
 OUT=${AITEST_DIR:-$REPO/build/aitest}
 mkdir -p "$OUT"
 SRCS="$REPO/src/ai.c $REPO/src/aimath.c $REPO/src/collide.c $REPO/src/mission.c $REPO/src/overlay.c $REPO/src/x86.c \
-$REPO/src/career.c $REPO/src/ealib.c $REPO/src/exe.c $REPO/src/rng.c $REPO/src/fixmath.c $REPO/src/fm.c"
+$REPO/src/career.c $REPO/src/platform_os.c $REPO/src/ealib.c $REPO/src/exe.c $REPO/src/rng.c $REPO/src/fixmath.c $REPO/src/fm.c"
 CFLAGS="-O1 -g -std=gnu17 -Wall -Wextra -Wno-unused-parameter -I$REPO/src"
 export SU25_DATA SU25_UNP AISHIM="$OUT/libaishim.so"
 if [ "${1:-}" = fly ]; then exec "$HERE/aifly.sh"; fi

@@ -387,7 +387,7 @@ void sound_log_writes(const char *path)
 {
     lock();
     if (S.log) fclose(S.log);
-    S.log = path ? fopen(path, "w") : NULL;
+    S.log = path ? fopen(path, "wb") : NULL;
     unlock();
 }
 

@@ -2,6 +2,7 @@
 #ifndef SU_PLATFORM_H
 #define SU_PLATFORM_H
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define SCREEN_W 320
@@ -60,5 +61,23 @@ void plat_window_size(int *w, int *h);
 bool plat_is_headless(void);
 int plat_refresh_hz(void);   /* the display's refresh rate (60 if unknown) */
 uint64_t plat_ticks_ns(void);
+
+/* ---- OS services (platform_os.c: POSIX / Win32, no SDL) ---------------------------------- */
+#ifdef _WIN32
+#define PLAT_SEP "\\"
+#else
+#define PLAT_SEP "/"
+#endif
+/* first thing in main: Windows attaches the GUI program to the console it was started from */
+void plat_os_init(void);
+/* the per-user directory for su25.cfg, settings.ini, modern.cfg (no trailing separator):
+ * Linux $XDG_CONFIG_HOME/sturmovik or ~/.config/sturmovik, Windows %APPDATA%\sturmovik */
+const char *plat_config_dir(void);
+void plat_config_path(char *buf, size_t n, const char *name); /* plat_config_dir()/NAME */
+bool plat_is_sep(char c);              /* '/' (and '\\' on Windows) */
+void plat_mkdirs(const char *path);    /* create the parent directories of path */
+/* a second Ctrl-C / SIGINT / SIGTERM ends the process at once (the first one becomes SDL's
+ * quit event); call after SDL_Init */
+void plat_break_handler_install(void);
 
 #endif

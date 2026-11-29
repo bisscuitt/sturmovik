@@ -10,7 +10,7 @@
 # face x/y, day, month, 3 stories, then mission_init's calls and the placement picks).
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-BIN="$ROOT/build/cmake/sturmovik"
+BIN="${BIN:-$ROOT/build/cmake/sturmovik}"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 stage=0; [ "${1:-}" = "--stage" ] && stage=1

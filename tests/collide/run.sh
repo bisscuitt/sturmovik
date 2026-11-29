@@ -16,7 +16,7 @@ REPO=$(cd "$HERE/../.." && pwd)
 : "${SU25_UNP:=$REPO/build/re/SU25_UNP.EXE}"
 OUT=${COLTEST_DIR:-$REPO/build/coltest}
 mkdir -p "$OUT"
-SRCS="$REPO/src/collide.c $REPO/src/mission.c $REPO/src/overlay.c $REPO/src/x86.c $REPO/src/career.c $REPO/src/ealib.c \
+SRCS="$REPO/src/collide.c $REPO/src/mission.c $REPO/src/overlay.c $REPO/src/x86.c $REPO/src/career.c $REPO/src/platform_os.c $REPO/src/ealib.c \
 $REPO/src/exe.c $REPO/src/rng.c $REPO/src/fixmath.c $REPO/src/fm.c"
 CFLAGS="-O1 -g -std=gnu17 -Wall -Wextra -Wno-unused-parameter -I$REPO/src"
 export SU25_DATA SU25_UNP COLSHIM="$OUT/libcolshim.so"

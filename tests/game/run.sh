@@ -8,7 +8,7 @@
 # re-queue itself forever: the run is killed after 60 s).
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BIN="$ROOT/build/cmake/sturmovik"
+BIN="${BIN:-$ROOT/build/cmake/sturmovik}"
 OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 Z="0,0,0,0,0,0,0,0,0,0,0,0"

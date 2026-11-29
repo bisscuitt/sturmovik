@@ -56,8 +56,9 @@ typedef struct {
 extern career g_career;
 extern const uint8_t g_rank_tier[7]; /* DS:33b2 */
 
-/* Where su25.cfg is read from / written to. Default: $XDG_CONFIG_HOME/sturmovik/su25.cfg (or
- * ~/.config/...), falling back to reading <datadir>/su25.cfg if that does not exist yet. */
+/* Where su25.cfg is read from / written to. Default: plat_config_dir()/su25.cfg ($XDG_CONFIG_HOME/
+ * sturmovik or ~/.config/sturmovik; Windows %APPDATA%\sturmovik), falling back to reading
+ * <datadir>/su25.cfg if that does not exist yet. */
 void career_set_paths(const char *cfg_path, const char *datadir);
 const char *career_cfg_path(void);
 

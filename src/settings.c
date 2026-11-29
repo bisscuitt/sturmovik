@@ -5,10 +5,10 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
-#include <sys/stat.h>
+#include "compat.h"
 
 #include "controls.h"
+#include "platform.h"
 
 /* ---- generic ini ---------------------------------------------------------------------- */
 
@@ -124,7 +124,7 @@ ini *ini_load(const char *path)
 
 bool ini_save(const ini *f, const char *path)
 {
-    FILE *fp = fopen(path, "w");
+    FILE *fp = fopen(path, "wb");
     if (!fp) return false;
     const char *cur = NULL;
     for (int i = 0; i < f->n; i++) {
@@ -189,24 +189,9 @@ const char *ini_key_at(const ini *f, const char *section, int i)
 static ini *g_settings;
 static char g_path[1024];
 
-void settings_config_path(char *buf, size_t n, const char *name)
-{
-    const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
-    if (x && *x) snprintf(buf, n, "%s/sturmovik/%s", x, name);
-    else snprintf(buf, n, "%s/.config/sturmovik/%s", h ? h : ".", name);
-}
+void settings_config_path(char *buf, size_t n, const char *name) { plat_config_path(buf, n, name); }
 
-void settings_mkdirs(const char *path)
-{
-    char tmp[1024];
-    snprintf(tmp, sizeof tmp, "%s", path);
-    for (char *p = tmp + 1; *p; p++)
-        if (*p == '/') {
-            *p = 0;
-            mkdir(tmp, 0755);
-            *p = '/';
-        }
-}
+void settings_mkdirs(const char *path) { plat_mkdirs(path); }
 
 /* [video] is reserved for the renderer: its options go here with their defaults, commented */
 static const char k_video_defaults[] =
@@ -249,7 +234,7 @@ void settings_init(const char *path, bool use_default)
     ini *f = ini_load(g_path);
     if (!f) {
         settings_mkdirs(g_path);
-        FILE *fp = fopen(g_path, "w");
+        FILE *fp = fopen(g_path, "wb");
         if (fp) {
             settings_write_defaults(fp);
             fclose(fp);
