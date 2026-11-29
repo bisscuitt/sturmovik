@@ -44,6 +44,8 @@ static void install_signal_fallback(void)
     sigaction(SIGTERM, &sa, &g_sdl_sigterm);
 }
 
+const char *plat_base_path(void) { return SDL_GetBasePath(); }
+
 int plat_init(const char *title, int scale, bool headless)
 {
     g_headless = headless;
