@@ -16,7 +16,8 @@ This package contains only the program. You need the original game's files.
    Add --modern for higher resolution, widescreen, a longer view distance and
    smoother frames (README-project.md, "Modern display", lists every option).
 
-In flight, F12 shows the keys. Gamepads and flight sticks work; controls can be
+In flight, F12 shows the keys. Alt+Enter switches between a window and
+fullscreen. Gamepads and flight sticks work; controls can be
 changed in ~/.config/sturmovik/settings.ini, which is written on the first run.
 Saves are kept in ~/.config/sturmovik/su25.cfg.
 

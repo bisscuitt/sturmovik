@@ -74,7 +74,8 @@ static void usage(void)
             "  modern display (opt-in; README \"Modern display\"): --res N (3D at N x 320x200, 1..8),\n"
             "           --aspect 4:3|16:9|16:10|21:9|W:H|window, --view-dist M (1..8), --interp | --no-interp,\n"
             "           --modern (= --res 4 --aspect window --view-dist 2 --interp), --classic (original, ignore\n"
-            "           the settings file), --window WxH, --fullscreen; F11 in flight switches it on/off\n");
+            "           the settings file), --window WxH, --fullscreen; F11 in flight switches it on/off,\n"
+            "           Alt+Enter switches window/fullscreen\n");
 }
 
 int main(int argc, char **argv)
