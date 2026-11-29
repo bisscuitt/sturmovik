@@ -21,6 +21,18 @@ static void pad_open_first(void);
 static bool pad_device_event(const SDL_Event *e);
 static int pad_event_code(const SDL_Event *e, bool menu);
 
+/* Alt+Enter: window <-> fullscreen (port addition; handled here so it works on every screen) */
+static bool window_hotkey(const SDL_Event *e)
+{
+    if (e->type != SDL_EVENT_KEY_DOWN || !(e->key.mod & SDL_KMOD_ALT)) return false;
+    if (e->key.key != SDLK_RETURN && e->key.key != SDLK_KP_ENTER) return false;
+    if (g_win && !e->key.repeat) {
+        g_fullscreen = !g_fullscreen;
+        SDL_SetWindowFullscreen(g_win, g_fullscreen);
+    }
+    return true; /* swallowed: Enter must not also reach the game */
+}
+
 const char *plat_base_path(void) { return SDL_GetBasePath(); }
 
 int plat_init(const char *title, int scale, bool headless)
@@ -167,7 +179,7 @@ bool plat_poll(int *key_out)
     *key_out = 0;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_EVENT_QUIT) return false;
-        if (pad_device_event(&e)) continue;
+        if (pad_device_event(&e) || window_hotkey(&e)) continue;
         /* one key per call: later events stay queued for the next poll */
         if (e.type == SDL_EVENT_KEY_DOWN && !drop_repeat(&e.key)) {
             *key_out = (int)e.key.key;
@@ -224,7 +236,7 @@ bool plat_poll_dos(int *key_out)
     *key_out = 0;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_EVENT_QUIT) return false;
-        if (pad_device_event(&e)) continue;
+        if (pad_device_event(&e) || window_hotkey(&e)) continue;
         if (e.type == SDL_EVENT_KEY_DOWN && !drop_repeat(&e.key)) {
             *key_out = dos_code(e.key.key, e.key.mod);
             if (*key_out) break;
@@ -439,7 +451,7 @@ bool plat_poll_game(int *key_out)
     *key_out = 0;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_EVENT_QUIT) return false;
-        if (pad_device_event(&e)) continue;
+        if (pad_device_event(&e) || window_hotkey(&e)) continue;
         if (e.type == SDL_EVENT_KEY_DOWN) {
             if (!drop_repeat(&e.key)) *key_out = g_pad_menu ? game_code(&e.key) : flight_key(&e.key);
         } else {
