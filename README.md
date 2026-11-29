@@ -76,6 +76,7 @@ Options the original does not have live in `$XDG_CONFIG_HOME/sturmovik/settings.
 | `[joystick]` | the same for a plain joystick / flight stick (buttons `joy0`, `joy1`, ...; axes by number) |
 | `[save]` | `text_copy`: also write `su25.cfg.txt` |
 | `[video]` | display options (renderer) |
+| `[sound]` | `hardware = auto\|on\|off`: real OPL / PC speaker, classic Windows build only (below) |
 
 ```ini
 [keyboard]
@@ -128,8 +129,29 @@ BIN=tools/wine-sturmovik.sh tests/run_all.sh --no-build --only frontend,save   #
 . tools/wine-env.sh; wine build/win64/sturmovik.exe --help; tools/wine-env.sh stop
 ```
 
+## Classic Windows build (Windows 98 SE / XP)
+A second Windows build for old PCs: 32-bit x86, Windows 98 SE, ME, 2000, XP and later, no SDL (SDL3 needs Windows 7, the UCRT is absent on 98). `-DSTURMOVIK_BACKEND=win32` replaces `src/platform_sdl.c` with `src/platform_win32.c`, plain Win32 with only the DLLs Windows 98 SE ships (KERNEL32 USER32 GDI32 WINMM MSVCRT; `ddraw.dll`, `dsound.dll`, `shell32.dll` are loaded at run time):
+- **Video:** a window with the 8-bit picture blitted by GDI (`StretchDIBits`), 4:3 letterboxed (320x200 shown as 320x240); **Alt+Enter** switches to fullscreen with DirectDraw (640x480, 256 colours, the game palette; DirectX 1 interfaces), or a window covering the screen when DirectDraw is missing. `--modern` works through the same blit (needs a fast PC).
+- **Input:** the keyboard from window messages, reporting exactly the codes of the SDL backend (`src/keymap.h` is shared by both, `src/sdl_keys.h` has SDL's key codes); a joystick through winmm `joyGetPosEx` as a plain joystick (`[joystick]` bindings; axes X, Y, R, Z, U, V so the automatic throttle lands on Z). No gamepad mappings.
+- **Audio:** DirectSound (a looping buffer topped up by a thread), else `waveOut` (20 ms buffers refilled by a thread).
+- **Real AdLib:** on Windows 98 / ME an OPL2/OPL3 at port 0x388 (AdLib, Sound Blaster FM) is found with the AdLib timer test and plays the original driver's own register writes (`sound_set_port_hook`), with the classic 6 / 35 status-read delays after address / data writes; without one the chip is emulated. Windows 2000 / XP do not let programs touch ports: there the chip is emulated, unless `[sound] hardware = on` and `inpout32.dll` (third-party port driver, not shipped) is next to the exe. `hardware = on` also drives the real PC speaker (ports 0x42/0x43/0x61) for the "PC speaker" choice; `off` always emulates. The choice is logged.
+- **Files:** settings and saves in `%APPDATA%\sturmovik` (XP), the shell's Application Data folder on 98 (`C:\WINDOWS\Application Data\sturmovik`), else `config\` next to the exe; with no console, messages go to `sturmovik.log` next to the exe.
+
+Build it with Debian/Ubuntu's i686 GCC mingw-w64, whose runtime is built for i686 with the x87 and links `msvcrt.dll` (llvm-mingw's msvcrt variant works as a compiler, but its prebuilt runtime libraries contain SSE2 code). The target is a Pentium II without SSE, PE subsystem/OS version 4.0:
+```sh
+sudo apt install gcc-mingw-w64-i686-win32      # or, without root: tools/get-classic-toolchain.sh (-> build/toolchain/mingw-w64-i686-gcc)
+cmake -S . -B build/win98 -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686-classic.cmake \
+      -DSTURMOVIK_BACKEND=win32 [-DMINGW_ROOT=$PWD/build/toolchain/mingw-w64-i686-gcc/usr]
+cmake --build build/win98                                              # -> build/win98/sturmovik.exe
+tools/check-imports.sh build/win98/sturmovik.exe win98se --no-sse     # against build/vm/exports/win98se/*.txt
+tools/check-imports.sh build/win98/sturmovik.exe xpsp3
+tools/check-imports.sh build/win98/sturmovik.exe --allowlist packaging/windows-classic/imports-allowed.txt
+WIN_EXE=$PWD/build/win98/sturmovik.exe tools/wine-tests.sh             # the suites under Wine (32-bit, WoW64)
+```
+`tools/check-imports.sh` compares every imported `dll!function` with the export lists of the real Windows 98 SE and XP SP3 DLLs (extracted from the install media into `build/vm/exports/<os>/<dll>.txt`, not in the repository), or with `packaging/windows-classic/imports-allowed.txt`, the set verified that way (what the release workflow checks); `--no-sse` also fails on SSE/MMX instructions. `src/crt_classic.c` supplies `strtoll`/`strtoull`, which mingw-w64 otherwise imports from msvcrt 7 (XP). Tested under Wine (all 17 suites pass pixel-exact against the classic exe) and in a Windows 98 SE VM under QEMU (window with the game palette on its 256-colour desktop, Alt+Enter, DirectDraw fullscreen, QEMU's emulated OPL2 found and driven); real PCs, Windows XP, real audio devices and joysticks are untested.
+
 ## Releases
-Binary packages are built by GitHub Actions (`.github/workflows/release.yml`): pushing a tag `v*` builds a Linux x86_64 package (`sturmovik-<ver>-linux-x86_64.tar.gz`, SDL3 linked statically, glibc 2.35+) and a Windows package (`sturmovik-<ver>-windows-x86_64.zip`, Windows 10/11 x64, cross-compiled as above and smoke-tested under Wine), each with a `.sha256`, and attaches them to one GitHub release; "Run workflow" builds both as artifacts. Packages contain no game data: copy your `SU25.EXE` and `SU25.0`-`SU25.6` into the `su25/` folder next to the program (the game looks there when there is no `./su25` and no `--data`). Locally the Linux build is `cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DSTURMOVIK_STATIC_SDL=ON -DCMAKE_PREFIX_PATH=<static SDL3 install>`.
+Binary packages are built by GitHub Actions (`.github/workflows/release.yml`): pushing a tag `v*` builds a Linux x86_64 package (`sturmovik-<ver>-linux-x86_64.tar.gz`, SDL3 linked statically, glibc 2.35+), a Windows package (`sturmovik-<ver>-windows-x86_64.zip`, Windows 10/11 x64, cross-compiled as above and smoke-tested under Wine) and a classic Windows package (`sturmovik-<ver>-windows-classic-x86.zip`, Windows 98 SE / XP, 32-bit, import-checked against the allowlist and smoke-tested under 32-bit Wine), each with a `.sha256`, and attaches them to one GitHub release; "Run workflow" builds them as artifacts. Packages contain no game data: copy your `SU25.EXE` and `SU25.0`-`SU25.6` into the `su25/` folder next to the program (the game looks there when there is no `./su25` and no `--data`). Locally the Linux build is `cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DSTURMOVIK_STATIC_SDL=ON -DCMAKE_PREFIX_PATH=<static SDL3 install>`.
 
 ## Controls
 Run `./build/cmake/sturmovik --data su25` and the game starts with the title sequence (any key: the pilot roster; Esc: quit prompt). The roster always comes first, even with a saved pilot (`--no-roster` skips it like the original does when a pilot is already active). Menus show their keys on screen; in flight, **F12** shows the current bindings over the paused game. These are the defaults; every in-flight key, button and axis can be changed in the settings file (see "Settings").

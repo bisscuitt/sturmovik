@@ -1,7 +1,10 @@
 # Binary release packages, both with SDL3 linked statically and no game data:
 #   linux    Linux x86_64 (it loads X11 / Wayland / ALSA / PulseAudio / PipeWire at run time), .tar.gz
 #   windows  Windows 10/11 x64, cross-compiled with llvm-mingw (UCRT), .zip, smoke-tested under Wine
-#   release  on tags: one GitHub release with both packages and their .sha256 files
+#   windows-classic  Windows 98 SE / ME / 2000 / XP, 32-bit, no SDL (STURMOVIK_BACKEND=win32),
+#            cross-compiled with Ubuntu's i686 GCC mingw-w64 (msvcrt, x87), .zip; imports checked
+#            against the allowlist proven on 98 SE and XP SP3, smoke-tested under 32-bit Wine
+#   release  on tags: one GitHub release with all packages and their .sha256 files
 #
 #   push a tag v*            -> build both + GitHub release with the packages attached
 #   Actions -> Run workflow  -> build only (the packages are workflow artifacts)
@@ -195,10 +198,76 @@ jobs:
             ${{ env.PKG }}
             ${{ env.PKG }}.sha256
 
+  windows-classic:
+    # Windows 98 SE / XP: plain Win32 backend, i686, msvcrt.dll, no SSE
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build dependencies
+        run: |
+          # i686 GCC mingw-w64 (its runtime is built for i686 with the x87 and links msvcrt.dll);
+          # wine32 runs the 32-bit exe for the smoke test
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build zip xvfb \
+            gcc-mingw-w64-i686-win32 binutils-mingw-w64-i686 wine64 wine32:i386
+          i686-w64-mingw32-gcc-win32 --version | head -1
+
+      - name: Build sturmovik.exe (classic)
+        run: |
+          cmake -S . -B build/win98 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-i686-classic.cmake \
+            -DSTURMOVIK_BACKEND=win32 -DSTURMOVIK_WERROR=ON
+          cmake --build build/win98
+
+      - name: Check imports (Windows 98 SE / XP SP3) and CPU (no SSE)
+        run: |
+          # the OS export lists come from Microsoft media and cannot be here: the allowlist holds
+          # the imports verified against them (tools/check-imports.sh EXE win98se / xpsp3)
+          OBJDUMP=i686-w64-mingw32-objdump tools/check-imports.sh build/win98/sturmovik.exe \
+            --allowlist packaging/windows-classic/imports-allowed.txt --no-sse
+          i686-w64-mingw32-objdump -p build/win98/sturmovik.exe | grep -E "MajorOSystemVersion|MajorSubsystemVersion"
+
+      - name: Smoke test under Wine (no game data needed)
+        run: |
+          . tools/wine-env.sh start
+          out=$(wine build/win98/sturmovik.exe --data 'C:\nonexistent' --headless 2>&1 || true)
+          echo "$out"
+          tools/wine-env.sh stop
+          grep -q "cannot open game archives" <<<"$out"
+
+      - name: Package
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then VER="${GITHUB_REF_NAME}"; else VER="$(git rev-parse --short HEAD)"; fi
+          NAME="sturmovik-${VER}-windows-classic-x86"
+          crlf() { sed 's/\r*$/\r/' "$1" > "$2"; } # Notepad-friendly text files
+          mkdir -p "dist/$NAME/su25" "dist/$NAME/licenses"
+          cp build/win98/sturmovik.exe "dist/$NAME/"
+          i686-w64-mingw32-strip "dist/$NAME/sturmovik.exe"
+          crlf packaging/README-release-windows-classic.txt "dist/$NAME/README.txt"
+          cp README.md "dist/$NAME/README-project.md"
+          crlf packaging/su25-README.txt "dist/$NAME/su25/PUT-GAME-FILES-HERE.txt"
+          crlf LICENSE "dist/$NAME/licenses/LICENSE.txt"
+          crlf third_party/nuked-opl3/LICENSE "dist/$NAME/licenses/Nuked-OPL3.txt"
+          # statically linked runtime: the mingw-w64 CRT (libmingwex...) and libgcc
+          crlf /usr/share/doc/mingw-w64-i686-dev/copyright "dist/$NAME/licenses/mingw-w64-runtime.txt"
+          crlf /usr/share/doc/gcc-mingw-w64-base/copyright "dist/$NAME/licenses/GCC-runtime.txt"
+          (cd dist && zip -9 -r -X "$NAME.zip" "$NAME" && sha256sum "$NAME.zip" > "$NAME.zip.sha256")
+          unzip -l "dist/$NAME.zip"
+          echo "PKG=dist/$NAME.zip" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sturmovik-windows-classic-x86
+          path: |
+            ${{ env.PKG }}
+            ${{ env.PKG }}.sha256
+
   release:
-    # one release for both packages, created once both jobs have succeeded
+    # one release for all packages, created once every build job has succeeded
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [linux, windows]
+    needs: [linux, windows, windows-classic]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v7

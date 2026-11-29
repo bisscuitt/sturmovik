@@ -22,7 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <SDL3/SDL_keycode.h>
+#include "sdl_keys.h"
 
 #include "ealib.h"
 #include "exe.h"

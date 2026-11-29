@@ -15,6 +15,9 @@
 #include <direct.h>
 #include <fcntl.h>
 #include <io.h>
+#ifndef ATTACH_PARENT_PROCESS
+#define ATTACH_PARENT_PROCESS ((DWORD)-1) /* (declared for _WIN32_WINNT >= 0x0501 only) */
+#endif
 #else
 #include <signal.h>
 #include <sys/stat.h>
@@ -28,11 +31,27 @@ const char *plat_config_dir(void)
     static char dir[1024];
     if (dir[0]) return dir;
 #ifdef _WIN32
-    /* %APPDATA%\sturmovik (C:\Users\NAME\AppData\Roaming\sturmovik) */
+    /* %APPDATA%\sturmovik (C:\Users\NAME\AppData\Roaming\sturmovik). Windows 98 has no
+     * %APPDATA%: the shell's Application Data folder (shell32 4.71+, IE4 or later; looked up at
+     * run time), else a config folder next to the program. */
     const char *a = getenv("APPDATA"), *u = getenv("USERPROFILE");
+    char shell[MAX_PATH + 1] = "";
+    if (!(a && *a)) {
+        typedef BOOL(WINAPI * sgsfp_fn)(HWND, LPSTR, int, BOOL);
+        HMODULE sh = LoadLibraryA("shell32.dll");
+        sgsfp_fn f = sh ? (sgsfp_fn)(void (*)(void))GetProcAddress(sh, "SHGetSpecialFolderPathA") : NULL;
+        if (!f || !f(NULL, shell, 0x001a /* CSIDL_APPDATA */, TRUE)) shell[0] = 0;
+    }
     if (a && *a) snprintf(dir, sizeof dir, "%s\\sturmovik", a);
+    else if (shell[0]) snprintf(dir, sizeof dir, "%s\\sturmovik", shell);
     else if (u && *u) snprintf(dir, sizeof dir, "%s\\AppData\\Roaming\\sturmovik", u);
-    else snprintf(dir, sizeof dir, ".\\sturmovik");
+    else {
+        char exe[MAX_PATH + 1];
+        DWORD n = GetModuleFileNameA(NULL, exe, MAX_PATH);
+        char *sl = n && n < MAX_PATH ? (exe[n] = 0, strrchr(exe, '\\')) : NULL;
+        if (sl) *sl = 0, snprintf(dir, sizeof dir, "%s\\config", exe);
+        else snprintf(dir, sizeof dir, ".\\sturmovik");
+    }
 #else
     /* $XDG_CONFIG_HOME/sturmovik, or ~/.config/sturmovik */
     const char *x = getenv("XDG_CONFIG_HOME"), *h = getenv("HOME");
@@ -115,15 +134,33 @@ static void reopen_std(DWORD which, FILE *f, const char *mode)
     setvbuf(f, NULL, f == stderr ? _IONBF : _IOLBF, 0);
 }
 
+static bool valid_handle(HANDLE h) { return h && h != INVALID_HANDLE_VALUE; }
+
 void plat_os_init(void)
 {
     HANDLE in = GetStdHandle(STD_INPUT_HANDLE), out = GetStdHandle(STD_OUTPUT_HANDLE), err = GetStdHandle(STD_ERROR_HANDLE);
-    bool all = in && in != INVALID_HANDLE_VALUE && out && out != INVALID_HANDLE_VALUE && err && err != INVALID_HANDLE_VALUE;
-    if (!all && AttachConsole(ATTACH_PARENT_PROCESS)) {
+    bool all = valid_handle(in) && valid_handle(out) && valid_handle(err);
+    /* AttachConsole is Windows XP+: looked up at run time (the classic build loads on 98) */
+    typedef BOOL(WINAPI * attach_fn)(DWORD);
+    attach_fn attach = (attach_fn)(void (*)(void))GetProcAddress(GetModuleHandleA("kernel32.dll"), "AttachConsole");
+    if (!all && attach && attach(ATTACH_PARENT_PROCESS)) {
         reopen_std(STD_INPUT_HANDLE, stdin, "r");
         reopen_std(STD_OUTPUT_HANDLE, stdout, "w");
         reopen_std(STD_ERROR_HANDLE, stderr, "w");
     }
+#ifdef STURMOVIK_CLASSIC_WIN
+    /* no console to attach to (Windows 98 / 2000, or started from Explorer) and stderr not
+     * redirected: the messages go to sturmovik.log next to the program */
+    else if (!valid_handle(err)) {
+        char log[MAX_PATH + 16];
+        DWORD n = GetModuleFileNameA(NULL, log, MAX_PATH);
+        char *sl = n && n < MAX_PATH ? (log[n] = 0, strrchr(log, '\\')) : NULL;
+        if (sl) {
+            strcpy(sl + 1, "sturmovik.log");
+            if (freopen(log, "w", stderr)) setvbuf(stderr, NULL, _IONBF, 0);
+        }
+    }
+#endif
     /* binary stdio, as on POSIX: --export-save - writes the same bytes as to a file, and
      * messages end in "\n" (the console starts a new line on it, pipes see the Linux bytes) */
     _setmode(_fileno(stdin), _O_BINARY);

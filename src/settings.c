@@ -204,6 +204,14 @@ static const char k_save_defaults[] =
     "; saves; the binary su25.cfg stays the real file (see --export-save / --import-save)\n"
     "text_copy = false\n";
 
+static const char k_sound_defaults[] =
+    "[sound]\n"
+    "; classic Windows build (Windows 98 / XP) only: real sound hardware for the AdLib and PC speaker\n"
+    "; choices of the game. auto = Windows 98 / ME: a real OPL2 / OPL3 at port 0x388 when one answers,\n"
+    "; the PC speaker emulated; on = also the real PC speaker, and on Windows 2000 / XP both through\n"
+    "; inpout32.dll next to the program; off = always the emulation\n"
+    "hardware = auto\n";
+
 void settings_write_defaults(FILE *f)
 {
     fprintf(f, "; Sturmovik settings (port addition; the original game has none of these).\n"
@@ -214,6 +222,8 @@ void settings_write_defaults(FILE *f)
     controls_write_defaults(f);
     fputc('\n', f);
     fputs(k_save_defaults, f);
+    fputc('\n', f);
+    fputs(k_sound_defaults, f);
 }
 
 static void set_settings(ini *f)

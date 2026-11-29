@@ -14,6 +14,10 @@
 #include "ealib.h"
 #include "platform.h"
 #include "sound.h"
+#ifdef STURMOVIK_CLASSIC_WIN
+#include "hwsound_win32.h"
+#include "settings.h"
+#endif
 
 static void put32(FILE *f, uint32_t v) { fputc(v & 0xff, f), fputc(v >> 8 & 0xff, f), fputc(v >> 16 & 0xff, f), fputc(v >> 24, f); }
 static void put16(FILE *f, uint16_t v) { fputc(v & 0xff, f), fputc(v >> 8, f); }
@@ -69,6 +73,14 @@ int soundtool_main(int argc, char **argv)
         return 1;
     }
     if (log) sound_log_writes(log);
+#ifdef STURMOVIK_CLASSIC_WIN
+    /* live playback on the classic Windows backend: the settings' [sound] hardware choice and
+     * the real-OPL hook before the driver's init writes (the game does this in plat_init) */
+    if (!wav) {
+        settings_init(NULL, true);
+        hwsound_setup();
+    }
+#endif
     if (!sound_init(device)) return 1;
     int id = -1, a = 0, b = 0;
     if (sfx) sscanf(sfx, "%i,%i,%i", &id, &a, &b);
