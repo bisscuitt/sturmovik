@@ -6,9 +6,11 @@
  * The driver is ticked at the original 256 Hz.  See docs/re/subsystems.md section 9 and
  * docs/formats/sng.md.
  *
- * Threading: with sound_audio_open() the ticks run in SDL's audio thread; all calls here
- * take a lock and may be made from the game thread.  Without it (headless / WAV
- * rendering) the caller advances time with sound_render(). */
+ * This file only produces samples and knows nothing of the audio device: sound_audio_open()
+ * hands a fill function to the platform layer (platform.h plat_audio_*, SDL3 today).
+ * Threading: with sound_audio_open() the ticks run on the device's thread; all calls here
+ * take the platform's audio lock and may be made from the game thread.  Without it
+ * (headless / WAV rendering) the caller advances time with sound_render(). */
 #ifndef SU_SOUND_H
 #define SU_SOUND_H
 #include <stdbool.h>
@@ -51,9 +53,19 @@ bool sound_init(int device);
 void sound_shutdown(void);
 int sound_device(void);
 
-/* Real-time output through SDL3 audio (never called by the headless tools). */
+/* Real-time output through the platform's audio device, mono s16 at sound_rate() (never
+ * called by the headless tools). */
 bool sound_audio_open(void);
 void sound_audio_close(void);
+
+/* Hardware seam: every port write of the driver (0x388/0x389 AdLib address/data, 0x42/0x43
+ * PIT channel 2, 0x61 speaker gate) is offered to the hook first, in driver order, on the
+ * thread that runs the driver (with the audio lock held). Returning true takes the write
+ * over (e.g. a real OPL2 at 0x388/0x389 on a classic Windows backend); false lets the
+ * emulation see it as well. NULL (the default) = emulation only. Port reads (OPL status,
+ * port 0x61) are still answered by the emulation. */
+typedef bool (*sound_port_hook)(void *user, uint16_t port, uint8_t value);
+void sound_set_port_hook(sound_port_hook hook, void *user);
 
 /* DS:d973 (SND_FLAG_*).  Calls the driver like sound_apply_enable 3402:01e8. */
 void sound_set_flags(uint8_t flags);

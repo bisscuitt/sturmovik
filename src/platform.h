@@ -62,6 +62,18 @@ bool plat_is_headless(void);
 int plat_refresh_hz(void);   /* the display's refresh rate (60 if unknown) */
 uint64_t plat_ticks_ns(void);
 
+/* ---- audio device (platform_sdl.c: an SDL3 audio stream) --------------------------------
+ * sound.c only produces samples; the device side lives here so that another backend (raw
+ * Win32 waveOut / DirectSound) can replace it. fill(user, out, frames) writes exactly `frames`
+ * frames of interleaved signed 16-bit samples at `rate`; the backend calls it on its own
+ * thread with the audio lock held. plat_audio_lock/unlock exclude it from the game thread
+ * (they nest; while no device is open they do nothing). Headless runs never open a device. */
+typedef void (*plat_audio_fill)(void *user, int16_t *out, int frames);
+bool plat_audio_open(int rate, int channels, plat_audio_fill fill, void *user);
+void plat_audio_close(void);
+void plat_audio_lock(void);
+void plat_audio_unlock(void);
+
 /* ---- OS services (platform_os.c: POSIX / Win32, no SDL) ---------------------------------- */
 #ifdef _WIN32
 #define PLAT_SEP "\\"
