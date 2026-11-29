@@ -8,7 +8,7 @@ Almost all of this project was done by an AI: Anthropic's Claude (Claude Code, C
 
 The repository owner (paran01d) directed it: picked the goals and priorities, played the builds, reported bugs (with screenshots and descriptions of what the original does), reviewed the results and made the calls on scope, licence and releases. Credit for the engineering belongs mostly to the AI; credit for the original game belongs to its authors at Electronic Arts.
 
-**Not yet thoroughly play-tested by humans.** Most of the checking so far is automated: scripted headless flights, pixel comparisons with DOSBox captures of the original, and the original's own code run under an emulator side by side with the port. Only a few hours of real play have gone into it, by one person. Expect bugs in things the tests don't cover: whole campaigns, rarer missions and events, controls on other gamepads and joysticks, other Linux setups, and the modern display options.
+**Not yet thoroughly play-tested by humans.** Most of the checking so far is automated: scripted headless flights, pixel comparisons with DOSBox captures of the original, and the original's own code run under an emulator side by side with the port. Real play so far has been brief, by one person. Expect bugs in things the tests don't cover: whole campaigns, rarer missions and events, controls on other gamepads and joysticks, other Linux setups, and the modern display options.
 
 If you find something wrong, an issue with details (and ideally a DOSBox comparison) is the most useful thing you can send.
 
