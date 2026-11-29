@@ -124,9 +124,11 @@ void plat_os_init(void)
         reopen_std(STD_OUTPUT_HANDLE, stdout, "w");
         reopen_std(STD_ERROR_HANDLE, stderr, "w");
     }
-    /* binary stdio, as on POSIX: --export-save - writes the same bytes as to a file */
-    _setmode(_fileno(stdout), _O_BINARY);
+    /* binary stdio, as on POSIX: --export-save - writes the same bytes as to a file, and
+     * messages end in "\n" (the console starts a new line on it, pipes see the Linux bytes) */
     _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
 }
 #else
 static struct sigaction g_prev_sigint, g_prev_sigterm;
