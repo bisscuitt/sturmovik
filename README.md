@@ -1,7 +1,14 @@
 # Sturmovik: a modern reimplementation of *Su-25 Stormovik* (EA, 1990)
 
-This is a work-in-progress Linux reimplementation of the 1990 DOS flat-shaded flight simulator, guided by reverse engineering of the original program.
+This is a work-in-progress Linux reimplementation of the 1990 DOS flat-shaded flight simulator, guided by reverse engineering of the original program. It was built almost entirely by an AI; see "How this was made".
 The engine is new code. **It needs your original game files**: put the original `SU25.*` files in `su25/`. They are EA copyright, so none of them are committed here.
+
+## How this was made: an AI-driven project
+Almost all of this project was done by an AI: Anthropic's Claude (Claude Code, Claude Opus models), working as a set of coding agents. That covers the reverse engineering of the original program (unpacking, disassembly, Ghidra analysis, file formats), the C code, the test harnesses (DOSBox captures and the unicorn emulator comparisons), the docs and this README. Nearly every commit carries a `Co-Authored-By: Claude` line.
+
+The repository owner (paran01d) directed it: picked the goals and priorities, played the builds, reported bugs (with screenshots and descriptions of what the original does), reviewed the results and made the calls on scope, licence and releases. Credit for the engineering belongs mostly to the AI; credit for the original game belongs to its authors at Electronic Arts.
+
+If you find something wrong, an issue with details (and ideally a DOSBox comparison) is the most useful thing you can send.
 
 ## Layout
 | path | what |
