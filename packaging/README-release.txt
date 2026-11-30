@@ -17,15 +17,15 @@ This package contains only the program. You need the original game's files.
 2. Run it:   ./sturmovik
    Add --modern for higher resolution, widescreen, a longer view distance and
    smoother frames (README-project.md, "Modern display", lists every option).
-   Steam Deck: README-project.md, "Steam Deck", has the steps.
 
 In flight, F12 shows the keys. Alt+Enter switches between a window and
 fullscreen. Gamepads and flight sticks work; controls can be
 changed in ~/.config/sturmovik/settings.ini, which is written on the first run.
 Saves are kept in ~/.config/sturmovik/su25.cfg.
 
-Steam Deck: add the program to Steam with "Add a Non-Steam Game" and the
-launch option --fullscreen (README-project.md, "Steam Deck", has the steps).
+Steam Deck: add the program (or the AppImage) to Steam with "Add a Non-Steam
+Game"; in Gaming Mode it starts full screen by itself (README-project.md,
+"Steam Deck", has the steps).
 
 Requirements: Linux x86_64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12,
 Fedora 36 or later), X11 or Wayland, and ALSA/PulseAudio/PipeWire for sound.
