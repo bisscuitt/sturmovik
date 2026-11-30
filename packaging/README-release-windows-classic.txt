@@ -4,10 +4,11 @@ Classic Windows build: Windows 98 SE, ME, 2000, XP (and later), 32-bit
 
 This project was built almost entirely by an AI (Anthropic's Claude), directed
 and briefly play-tested by the repository owner. It has NOT yet been
-thoroughly play-tested by humans, and this classic build has so far only been
-tested under Wine (on Linux), not on a real Windows 98 or XP machine, so
-expect bugs; README-project.md has the details, and bug reports are welcome on
-the project page.
+thoroughly play-tested by humans, and this classic build has NOT yet been
+tested on real hardware: only under Wine and in Windows 98 SE and XP virtual
+machines (QEMU, with an emulated Sound Blaster 16 and AdLib), not on a real
+Windows 98 or XP PC or a real sound card, so expect bugs; README-project.md
+has the details, and bug reports are welcome on the project page.
 
 This package contains only the program. You need the original game's files.
 

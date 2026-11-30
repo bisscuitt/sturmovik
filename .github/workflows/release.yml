@@ -211,7 +211,7 @@ jobs:
           sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build zip xvfb \
-            gcc-mingw-w64-i686-win32 binutils-mingw-w64-i686 wine64 wine32:i386
+            gcc-mingw-w64-i686-win32 binutils-mingw-w64-i686 wine64 wine32:i386 wine
           i686-w64-mingw32-gcc-win32 --version | head -1
 
       - name: Build sturmovik.exe (classic)
@@ -270,6 +270,8 @@ jobs:
     needs: [linux, windows, windows-classic]
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v5 # packaging/release-notes.md
+
       - uses: actions/download-artifact@v7
         with:
           path: dist
@@ -284,5 +286,6 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --title "Sturmovik $GITHUB_REF_NAME" --generate-notes --verify-tag
+            sed "s/<ver>/$GITHUB_REF_NAME/g" packaging/release-notes.md > notes.md
+            gh release create "$GITHUB_REF_NAME" dist/* --title "Sturmovik $GITHUB_REF_NAME" --notes-file notes.md --generate-notes --verify-tag
           fi

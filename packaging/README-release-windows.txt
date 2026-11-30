@@ -3,9 +3,10 @@ Sturmovik - a reimplementation of the DOS flight sim "Su-25 Stormovik" (EA, 1990
 
 This project was built almost entirely by an AI (Anthropic's Claude), directed
 and briefly play-tested by the repository owner. It has NOT yet been
-thoroughly play-tested by humans, and this Windows build has so far only been
-tested under Wine, so expect bugs; README-project.md has the details, and bug
-reports are welcome on the project page.
+thoroughly play-tested by humans, and this Windows build has NOT yet been
+tested on real hardware: only under Wine and in a Windows 10 virtual machine.
+Expect bugs; README-project.md has the details, and bug reports are welcome on
+the project page.
 
 This package contains only the program. You need the original game's files.
 
