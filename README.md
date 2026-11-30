@@ -10,7 +10,7 @@ Almost all of this project was done by an AI: Anthropic's Claude (Claude Code, C
 
 The repository owner (paran01d) directed it: picked the goals and priorities, played the builds, reported bugs (with screenshots and descriptions of what the original does), reviewed the results and made the calls on scope, licence and releases. Credit for the engineering belongs mostly to the AI; credit for the original game belongs to its authors at Electronic Arts.
 
-**Not yet thoroughly play-tested by humans.** Most of the checking so far is automated: scripted headless flights, pixel comparisons with DOSBox captures of the original, and the original's own code run under an emulator side by side with the port. Real play so far has been brief, by one person. Expect bugs in things the tests don't cover: whole campaigns, rarer missions and events, controls on other gamepads and joysticks, other Linux setups, Windows (not yet tested on real hardware: only under Wine and in Windows 10, 98 SE and XP virtual machines), and the modern display options.
+**Not yet thoroughly play-tested by humans.** Most of the checking so far is automated: scripted headless flights, pixel comparisons with DOSBox captures of the original, and the original's own code run under an emulator side by side with the port. Real play so far has been brief, by one person. Expect bugs in things the tests don't cover: whole campaigns, rarer missions and events, controls on other gamepads and joysticks, other Linux setups, Windows (not yet tested on real hardware: only under Wine and in Windows 10, 98 SE and XP virtual machines), and the modern display options. The Linux build has been played on a Steam Deck (SteamOS) and runs well there; see "Steam Deck".
 
 If you find something wrong, an issue with details (and ideally a DOSBox comparison) is the most useful thing you can send.
 
@@ -103,6 +103,15 @@ Key names: a single character (the unshifted key: `a`, `5`, `` ` ``, `'`...), `S
 
 ## RecompLauncher
 The Linux and Windows x64 release packages carry a [`recomplauncher.json`](recomplauncher.json), so [RecompLauncher](https://recomplauncher.com) can install and update the game, ask for the folder of your original installation (the one with `SU25.EXE` and `SU25.0`-`SU25.6`) and start it with `--data`. It also shows the display options on the game's page: Original or Modern, sharpness, picture shape, view distance, smooth frames and full screen. When the launcher starts the game, it passes `RECOMPLAUNCHER_DATA`; the folder it names replaces the config folder above, so `su25.cfg`, `settings.ini` and `modern.cfg` all go there. `RECOMPLAUNCHER_MODE=bigpicture` (the launcher's controller mode) starts full screen. Without those variables nothing changes.
+
+## Steam Deck
+The Linux package runs on the Steam Deck (SteamOS 3; SDL3 is built in, so nothing else needs installing). Either install it through [RecompLauncher](#recomplauncher), or add it to Steam by hand:
+1. In Desktop Mode, unpack `sturmovik-<ver>-linux-x86_64.tar.gz` somewhere permanent, e.g. `~/Games/sturmovik`, and copy your `SU25.EXE` and `SU25.0`-`SU25.6` into its `su25/` folder.
+2. In Steam: **Games → Add a Non-Steam Game to My Library → Browse**, set the file type to "All Files" and pick `sturmovik`.
+3. In the new entry's **Properties → Shortcut**, set the launch options to `--fullscreen` (add `--modern` for a sharper picture that fills the Deck's 16:10 screen).
+4. Back in Gaming Mode it is under **Non-Steam** in the library.
+
+Steam Input hands the Deck's controls to the game as a gamepad, so the gamepad layout under "Controls" applies: left stick flies, triggers set the throttle, A fires, B picks targets, X/Y gear and brakes, the bumpers change weapon. Actions with no default button (chaff, jammers, throttle presets, most views, time ×2, the campaign map) can go on the back grips (L4/L5/R4/R5) or the trackpads: map them to the game's keys in the controller settings, or rebind the game's `[gamepad]` / `[keyboard]` actions in `~/.config/sturmovik/settings.ini`. Saves are in `~/.config/sturmovik/` as on any Linux system. Artwork for the library entry can be set in Desktop Mode: right-click it, **Manage → Set custom artwork**.
 
 ## Running the tests
 ```sh
