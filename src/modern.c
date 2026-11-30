@@ -138,6 +138,11 @@ void modern_args_apply(void)
     if (A.interp >= 0) g_modern.interp = A.interp;
     if (A.w > 0 && A.h > 0) g_modern.win_w = A.w, g_modern.win_h = A.h;
     if (A.full >= 0) g_modern.fullscreen = A.full;
+    else {
+        /* started from RecompLauncher's Big Picture mode (a controller on the couch): full screen */
+        const char *m = getenv("RECOMPLAUNCHER_MODE");
+        if (m && !strcmp(m, "bigpicture")) g_modern.fullscreen = true;
+    }
 }
 
 static bool configured(void)

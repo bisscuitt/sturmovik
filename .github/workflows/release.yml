@@ -79,6 +79,7 @@ jobs:
           NAME="sturmovik-${VER}-linux-x86_64"
           mkdir -p "dist/$NAME/su25" "dist/$NAME/licenses"
           cp build/release/sturmovik "dist/$NAME/"
+          cp recomplauncher.json "dist/$NAME/" # RecompLauncher: next to the program
           strip "dist/$NAME/sturmovik"
           cp packaging/README-release.txt "dist/$NAME/README.txt"
           cp README.md "dist/$NAME/README-project.md"
@@ -175,6 +176,7 @@ jobs:
           crlf() { sed 's/\r*$/\r/' "$1" > "$2"; } # Notepad-friendly text files
           mkdir -p "dist/$NAME/su25" "dist/$NAME/licenses"
           cp build/win64/sturmovik.exe "dist/$NAME/"
+          cp recomplauncher.json "dist/$NAME/" # RecompLauncher: next to the program
           "$MINGW_ROOT/bin/llvm-strip" "dist/$NAME/sturmovik.exe"
           crlf packaging/README-release-windows.txt "dist/$NAME/README.txt"
           cp README.md "dist/$NAME/README-project.md"
