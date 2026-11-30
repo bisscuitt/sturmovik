@@ -1,0 +1,87 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Sturmovik",
+  "repo": "paran01d/sturmovik",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "The folder of your Su-25 Stormovik (DOS) installation, with SU25.EXE and SU25.0 to SU25.6.",
+      "formats": [{ "type": "folder" }],
+      "check": { "file": "SU25.EXE" }
+    }
+  ],
+  "start": {
+    "program": ["sturmovik.exe", "sturmovik"],
+    "args": ["--data", "{input:game}"]
+  },
+  "saves": ["{data}/su25.cfg*", "{data}/settings.ini", "{data}/modern.cfg"],
+  "folders": {
+    "saves": [{ "path": "{data}" }]
+  },
+  "settings": [
+    {
+      "id": "look", "label": "Display", "in": "args", "group": "Display",
+      "help": "Modern draws sharper, fills the window, sees twice as far and smooths the frames; the rows below change one thing at a time.",
+      "choices": [
+        { "label": "Game's option", "args": [] },
+        { "label": "Original", "args": ["--classic"] },
+        { "label": "Modern", "args": ["--modern"] }
+      ]
+    },
+    {
+      "id": "res", "label": "Sharpness", "in": "args", "group": "Display",
+      "help": "How finely the 3D world is drawn. 1x is the original 320x200; the cockpit stays as it was.",
+      "choices": [
+        { "label": "Game's option", "args": [] },
+        { "label": "1x", "args": ["--res", "1"] },
+        { "label": "2x", "args": ["--res", "2"] },
+        { "label": "3x", "args": ["--res", "3"] },
+        { "label": "4x", "args": ["--res", "4"] },
+        { "label": "6x", "args": ["--res", "6"] },
+        { "label": "8x", "args": ["--res", "8"] }
+      ]
+    },
+    {
+      "id": "aspect", "label": "Picture Shape", "in": "args", "group": "Display",
+      "help": "4:3 is the original. Wider shapes show more of the world at the sides.",
+      "choices": [
+        { "label": "Game's option", "args": [] },
+        { "label": "4:3", "args": ["--aspect", "4:3"] },
+        { "label": "16:9", "args": ["--aspect", "16:9"] },
+        { "label": "16:10", "args": ["--aspect", "16:10"] },
+        { "label": "21:9", "args": ["--aspect", "21:9"] },
+        { "label": "Fill the window", "args": ["--aspect", "window"] }
+      ]
+    },
+    {
+      "id": "view", "label": "View Distance", "in": "args", "group": "Display",
+      "help": "How far you can see, as a multiple of the original's distance.",
+      "slider": { "min": 1, "max": 8, "step": 1, "format": "%g", "args": ["--view-dist", "{value}"] }
+    },
+    {
+      "id": "interp", "label": "Smooth Frames", "in": "args", "group": "Display",
+      "help": "Draws extra frames between the game's own for smoother motion. The game itself runs as in the original.",
+      "choices": [
+        { "label": "Game's option", "args": [] },
+        { "label": "On", "args": ["--interp"] },
+        { "label": "Off", "args": ["--no-interp"] }
+      ]
+    },
+    {
+      "id": "fullscreen", "label": "Full Screen", "in": "args", "group": "Display",
+      "help": "Alt+Enter also switches while you play. Big Picture mode always starts full screen.",
+      "choices": [
+        { "label": "Game's option", "args": [] },
+        { "label": "Full screen", "args": ["--fullscreen"] }
+      ]
+    }
+  ],
+  "actions": [
+    { "id": "saves", "label": "Saves and Settings", "help": "Your pilots (su25.cfg) and settings.ini.", "open": "saves" }
+  ],
+  "system": {
+    "windows": { "version": "10" },
+    "linux": { "glibc": "2.35" }
+  }
+}
