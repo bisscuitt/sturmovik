@@ -18,6 +18,7 @@ static struct {
 } A = {0, -1, -1, 0, 0, -1, 0, 0, false, false};
 
 static bool g_off;                 /* F11 */
+static bool g_cfg_full;            /* modern.cfg names fullscreen (it then wins over the couch default) */
 static bool g_valid;               /* a modern frame to composite */
 static uint8_t g_snap[SCREEN_W * SCREEN_H];
 /* pixels the cockpit frame covers this frame (modern_cover_*): always 2D, even where the art has
@@ -118,11 +119,20 @@ void modern_load_settings(void)
         else if (!strcmp(k, "aspect")) parse_aspect(v, &o.aspect_mode, &o.aspect);
         else if (!strcmp(k, "view_dist")) o.view = clampd(atof(v), 1.0, 8.0);
         else if (!strcmp(k, "interp")) o.interp = atoi(v) != 0;
-        else if (!strcmp(k, "fullscreen")) o.fullscreen = atoi(v) != 0;
+        else if (!strcmp(k, "fullscreen")) o.fullscreen = atoi(v) != 0, g_cfg_full = true;
         else if (!strcmp(k, "window")) sscanf(v, "%dx%d", &o.win_w, &o.win_h);
         else fprintf(stderr, "%s: unknown key %s\n", settings_path(), k);
     }
     g_modern = o;
+}
+
+/* started for a controller on the couch, where there is no window to manage: RecompLauncher's
+ * Big Picture mode, or Steam's Gaming Mode / Big Picture (Steam Deck: SteamGamepadUI=1 under
+ * gamescope). Full screen then, unless modern.cfg names fullscreen (fullscreen = 0 keeps a window). */
+static bool couch_mode(void)
+{
+    const char *m = getenv("RECOMPLAUNCHER_MODE"), *s = getenv("SteamGamepadUI");
+    return (m && !strcmp(m, "bigpicture")) || (s && !strcmp(s, "1")) || getenv("GAMESCOPE_WAYLAND_DISPLAY");
 }
 
 void modern_args_apply(void)
@@ -138,11 +148,7 @@ void modern_args_apply(void)
     if (A.interp >= 0) g_modern.interp = A.interp;
     if (A.w > 0 && A.h > 0) g_modern.win_w = A.w, g_modern.win_h = A.h;
     if (A.full >= 0) g_modern.fullscreen = A.full;
-    else {
-        /* started from RecompLauncher's Big Picture mode (a controller on the couch): full screen */
-        const char *m = getenv("RECOMPLAUNCHER_MODE");
-        if (m && !strcmp(m, "bigpicture")) g_modern.fullscreen = true;
-    }
+    else if (!g_cfg_full && couch_mode()) g_modern.fullscreen = true;
 }
 
 static bool configured(void)
