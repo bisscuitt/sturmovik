@@ -1,0 +1,13 @@
+#!/bin/sh
+# AppImage entry point: runs the game from this folder, mounted or unpacked (APPDIR, or this
+# script's own folder). Game files: as for the tarball (--data, ./su25, su25/ next to the program);
+# started as an AppImage, the su25 folder next to the AppImage file (the AppImage itself is
+# read-only), unless --data is given or there is an ./su25.
+HERE="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+if [ -n "$APPIMAGE" ] && [ ! -d su25 ]; then
+    case " $* " in
+    *" --data "*) ;;
+    *) exec "$HERE/sturmovik" --data "$(dirname "$APPIMAGE")/su25" "$@" ;;
+    esac
+fi
+exec "$HERE/sturmovik" "$@"
