@@ -30,6 +30,12 @@ const char *plat_config_dir(void)
 {
     static char dir[1024];
     if (dir[0]) return dir;
+    /* RecompLauncher passes the game's data folder ({install}/recompdata): everything goes there */
+    const char *rl = getenv("RECOMPLAUNCHER_DATA");
+    if (rl && *rl) {
+        snprintf(dir, sizeof dir, "%s", rl);
+        return dir;
+    }
 #ifdef _WIN32
     /* %APPDATA%\sturmovik (C:\Users\NAME\AppData\Roaming\sturmovik). Windows 98 has no
      * %APPDATA%: the shell's Application Data folder (shell32 4.71+, IE4 or later; looked up at
