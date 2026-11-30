@@ -11,10 +11,13 @@ This package contains only the program. You need the original game's files.
 1. Copy the files of your original Su-25 Stormovik installation (SU25.EXE and
    SU25.0 .. SU25.6) into the su25/ folder next to the program.
    (Or put them anywhere and start with:  ./sturmovik --data /path/to/su25)
+   The AppImage is the same program as one file: put the su25 folder with the
+   game files next to the .AppImage file instead.
 
 2. Run it:   ./sturmovik
    Add --modern for higher resolution, widescreen, a longer view distance and
    smoother frames (README-project.md, "Modern display", lists every option).
+   Steam Deck: README-project.md, "Steam Deck", has the steps.
 
 In flight, F12 shows the keys. Alt+Enter switches between a window and
 fullscreen. Gamepads and flight sticks work; controls can be

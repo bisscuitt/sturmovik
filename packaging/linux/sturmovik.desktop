@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Sturmovik
+Comment=Reimplementation of the 1990 flight sim Su-25 Stormovik (needs the original game files)
+Exec=sturmovik
+Icon=sturmovik
+Terminal=false
+Categories=Game;Simulation;

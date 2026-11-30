@@ -91,6 +91,20 @@ jobs:
           tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
           (cd dist && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256")
           echo "PKG=dist/$NAME.tar.gz" >> "$GITHUB_ENV"
+          echo "NAME=$NAME" >> "$GITHUB_ENV"
+
+      - name: AppImage (the same folder, plus AppRun, the .desktop entry and the icon)
+        run: |
+          tools/make-appimage.sh "dist/$NAME" "dist/$NAME.AppImage"
+          (cd dist && sha256sum "$NAME.AppImage" > "$NAME.AppImage.sha256")
+          # as players start it (no FUSE on the runner: extract-and-run), and unpacked with APPIMAGE
+          # unset, as RecompLauncher runs it; both must look for the game files and say where
+          out=$(cd /tmp && APPIMAGE_EXTRACT_AND_RUN=1 "$GITHUB_WORKSPACE/dist/$NAME.AppImage" --headless 2>&1 || true)
+          echo "$out"; grep -q "cannot open game archives in '$GITHUB_WORKSPACE/dist/su25'" <<<"$out"
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/dist/$NAME.AppImage" --appimage-extract >/dev/null)
+          out=$(cd /tmp && env -u APPIMAGE APPDIR="$RUNNER_TEMP/squashfs-root" "$RUNNER_TEMP/squashfs-root/AppRun" --data /nonexistent --headless 2>&1 || true)
+          echo "$out"; grep -q "cannot open game archives in '/nonexistent'" <<<"$out"
+          test -f "$RUNNER_TEMP/squashfs-root/recomplauncher.json"
 
       - uses: actions/upload-artifact@v6
         with:
@@ -98,6 +112,8 @@ jobs:
           path: |
             ${{ env.PKG }}
             ${{ env.PKG }}.sha256
+            dist/${{ env.NAME }}.AppImage
+            dist/${{ env.NAME }}.AppImage.sha256
 
   windows:
     # cross-compiled on Linux; ubuntu-24.04 for its Wine 9 (smoke test)
